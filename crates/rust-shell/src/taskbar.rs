@@ -86,7 +86,6 @@ fn create_on_monitor(
             None,
         )?;
         apply_fluent_chrome(hwnd, theme.dark);
-        crate::theme::apply_backdrop(hwnd, crate::theme::Backdrop::MicaLike);
         register_appbar(hwnd, monitor);
         if primary_bar && !RegisterShellHookWindow(hwnd).as_bool() {
             return Err(crate::win::last_error());

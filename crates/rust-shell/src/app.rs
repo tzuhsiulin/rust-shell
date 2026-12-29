@@ -110,9 +110,12 @@ pub fn run(dev: bool) -> windows::core::Result<()> {
     register_start()?;
 
     let theme = Theme::current();
-    let mut effects = ShellEffects::create(effect_settings());
+    let effects = ShellEffects::create(effect_settings());
 
-    let desktop_hwnd = if dev {
+    let capture_desktop = std::env::var("RUST_SHELL_CAPTURE_DESKTOP")
+        .ok()
+        .is_some_and(|value| value == "1");
+    let desktop_hwnd = if dev && !capture_desktop {
         HWND::default()
     } else {
         desktop::create(theme)?
@@ -122,11 +125,6 @@ pub fn run(dev: bool) -> windows::core::Result<()> {
         let _ = crate::tray::create()?;
     }
     let taskbar_hwnds = taskbar::create_all(theme)?;
-    for hwnd in &taskbar_hwnds {
-        if let Err(error) = effects.attach_functional_window(hwnd.0 as isize) {
-            eprintln!("composition attach failed: {error}");
-        }
-    }
     let taskbar_hwnd = taskbar_hwnds[0];
 
     STATE.with(|state| {
@@ -236,6 +234,7 @@ pub fn drain_taskbar_icons(hwnd: HWND) {
 }
 
 pub fn taskbar_hover(hwnd: HWND, x: i32, y: i32) {
+    track_mouse_leave(hwnd);
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         let next = state
@@ -248,7 +247,6 @@ pub fn taskbar_hover(hwnd: HWND, x: i32, y: i32) {
             invalidate(hwnd);
         }
     });
-    track_mouse_leave(hwnd);
 }
 
 pub fn taskbar_hover_clear() {

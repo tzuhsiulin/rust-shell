@@ -2,30 +2,24 @@
 //!
 //! DirectComposition is the older API; Microsoft recommends the Visual layer
 //! (`Windows.UI.Composition`) on Windows 10+. This backend creates a
-//! DispatcherQueue, a Compositor, and a DesktopWindowTarget per functional
-//! HWND, then paints a host-backdrop sprite. Gaussian blur graphs, dock
-//! magnify, popover springs, and hover glow are stubbed behind the trait.
+//! DispatcherQueue and a Compositor. The taskbar stays an opaque GDI
+//! surface so light and dark Fluent fills keep their contrast. Gaussian blur
+//! graphs, dock magnify, popover springs, and hover glow are stubbed behind
+//! the trait.
 
-use rust_shell_core::{EffectSettings, EffectsLayer, MaterialSurface};
-use windows::core::Interface;
+use rust_shell_core::{EffectSettings, EffectsLayer};
 use windows::Foundation::Numerics::{Vector2, Vector3};
 use windows::Foundation::TimeSpan;
 use windows::System::DispatcherQueueController;
-use windows::UI::Composition::Desktop::DesktopWindowTarget;
-use windows::UI::Composition::{Compositor, SpriteVisual};
-use windows::UI::Color;
-use windows::Win32::Foundation::HWND;
-use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::System::WinRT::{
     CreateDispatcherQueueController, DispatcherQueueOptions, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
 };
+use windows::UI::Composition::{Compositor, SpriteVisual};
 
 pub struct CompositionEffects {
     settings: EffectSettings,
     _queue: DispatcherQueueController,
     compositor: Compositor,
-    targets: Vec<DesktopWindowTarget>,
-    _visuals: Vec<SpriteVisual>,
     jump_visual: Option<SpriteVisual>,
 }
 
@@ -43,8 +37,6 @@ impl CompositionEffects {
                 settings,
                 _queue: queue,
                 compositor,
-                targets: Vec::new(),
-                _visuals: Vec::new(),
                 jump_visual: None,
             })
         }
@@ -56,43 +48,7 @@ impl EffectsLayer for CompositionEffects {
         self.settings
     }
 
-    fn attach_functional_window(&mut self, hwnd_bits: isize) -> Result<(), String> {
-        if !self.settings.allow_backdrop(MaterialSurface::Functional) {
-            return Ok(());
-        }
-        let hwnd = HWND(hwnd_bits as *mut _);
-        unsafe {
-            let interop: ICompositorDesktopInterop =
-                self.compositor.cast().map_err(|e| e.to_string())?;
-            // Topmost visual tree so the taskbar backdrop composites above the desktop.
-            let target = interop
-                .CreateDesktopWindowTarget(hwnd, true)
-                .map_err(|e| e.to_string())?;
-            let visual = self
-                .compositor
-                .CreateSpriteVisual()
-                .map_err(|e| e.to_string())?;
-            visual
-                .SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })
-                .map_err(|e| e.to_string())?;
-            // Host backdrop is the working MVP path. A full Gaussian blur effect
-            // graph is intentionally stubbed until a later effects thread.
-            let brush = self
-                .compositor
-                .CreateHostBackdropBrush()
-                .map_err(|e| e.to_string())?;
-            visual.SetBrush(&brush).map_err(|e| e.to_string())?;
-            visual.SetOpacity(0.72).map_err(|e| e.to_string())?;
-            target.SetRoot(&visual).map_err(|e| e.to_string())?;
-            let _ = Color {
-                A: 180,
-                R: 32,
-                G: 32,
-                B: 32,
-            };
-            self.targets.push(target);
-            self._visuals.push(visual);
-        }
+    fn attach_functional_window(&mut self, _hwnd_bits: isize) -> Result<(), String> {
         Ok(())
     }
 

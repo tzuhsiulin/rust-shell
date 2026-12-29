@@ -2,9 +2,8 @@ use rust_shell_core::{EffectSettings, Palette};
 use windows::core::w;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMSBT_MAINWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
-    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-    DWM_SYSTEMBACKDROP_TYPE, DWM_WINDOW_CORNER_PREFERENCE,
+    DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DWMWCP_ROUND, DWM_WINDOW_CORNER_PREFERENCE,
 };
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -64,11 +63,6 @@ pub fn effect_settings() -> EffectSettings {
     settings
 }
 
-#[derive(Clone, Copy)]
-pub enum Backdrop {
-    MicaLike,
-}
-
 pub fn apply_fluent_chrome(hwnd: HWND, dark: bool) {
     unsafe {
         let dark_flag: i32 = if dark { 1 } else { 0 };
@@ -88,22 +82,6 @@ pub fn apply_fluent_chrome(hwnd: HWND, dark: bool) {
             std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
         ) {
             eprintln!("corner preference failed: {error}");
-        }
-    }
-}
-
-pub fn apply_backdrop(hwnd: HWND, backdrop: Backdrop) {
-    let value: DWM_SYSTEMBACKDROP_TYPE = match backdrop {
-        Backdrop::MicaLike => DWMSBT_MAINWINDOW,
-    };
-    unsafe {
-        if let Err(error) = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_SYSTEMBACKDROP_TYPE,
-            &value as *const DWM_SYSTEMBACKDROP_TYPE as *const _,
-            std::mem::size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
-        ) {
-            eprintln!("system backdrop failed: {error}");
         }
     }
 }

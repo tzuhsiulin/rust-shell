@@ -1,0 +1,235 @@
+# Capture taskbar and desktop screenshots on windows-latest.
+# Does not replace the shell. Light/dark and 100%/150% DPI are selected with env vars.
+
+param(
+    [string]$Exe = '',
+    [string]$ProofDir = '',
+    [string]$Prefix = 'after'
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+if ([string]::IsNullOrWhiteSpace($ProofDir)) {
+    $ProofDir = Join-Path $env:RUNNER_TEMP 'taskbar-desktop-shots'
+}
+if ([string]::IsNullOrWhiteSpace($Exe)) {
+    $Exe = Join-Path $PSScriptRoot '..\target\release\rust-shell.exe'
+}
+
+New-Item -ItemType Directory -Force -Path $ProofDir | Out-Null
+
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class TaskbarShotNative {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT {
+        public int X;
+        public int Y;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hWnd, ref RECT lpRect);
+    [DllImport("user32.dll")]
+    public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+    [DllImport("user32.dll")]
+    public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")]
+    public static extern bool GetClientRect(IntPtr hWnd, ref RECT lpRect);
+    [DllImport("user32.dll")]
+    public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")]
+    public static extern bool IsWindow(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern bool UpdateWindow(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern bool InvalidateRect(IntPtr hWnd, IntPtr lpRect, bool bErase);
+    [DllImport("user32.dll")]
+    public static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
+    [DllImport("user32.dll")]
+    public static extern bool SetCursorPos(int X, int Y);
+}
+"@
+
+function Save-WindowPng([IntPtr]$Hwnd, [string]$Path) {
+    if ($Hwnd -eq [IntPtr]::Zero -or -not [TaskbarShotNative]::IsWindow($Hwnd)) { return $false }
+    $rect = New-Object 'TaskbarShotNative+RECT'
+    if (-not [TaskbarShotNative]::GetWindowRect($Hwnd, [ref]$rect)) { return $false }
+    $width = [Math]::Max(1, $rect.Right - $rect.Left)
+    $height = [Math]::Max(1, $rect.Bottom - $rect.Top)
+    $bmp = New-Object System.Drawing.Bitmap $width, $height
+    $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+    $hdc = $graphics.GetHdc()
+    $printed = [TaskbarShotNative]::PrintWindow($Hwnd, $hdc, 2)
+    $graphics.ReleaseHdc($hdc)
+    if (-not $printed) {
+        $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bmp.Size)
+    }
+    $graphics.Dispose()
+    $bmp.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Dispose()
+    Write-Host ("screenshot={0} size={1}x{2}" -f $Path, $width, $height)
+    return (Test-Path -LiteralPath $Path)
+}
+
+function Save-ScreenPng([string]$Path) {
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+    $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+    $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $bmp.Size)
+    $graphics.Dispose()
+    $bmp.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Dispose()
+    Write-Host ("screenshot={0} size={1}x{2}" -f $Path, $bounds.Width, $bounds.Height)
+}
+
+function Set-AppsTheme([string]$Theme) {
+    $light = if ($Theme -eq 'dark') { 0 } else { 1 }
+    New-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Force | Out-Null
+    Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name 'AppsUseLightTheme' -Value $light -Type DWord
+}
+
+function Wait-Window([string]$ClassName, [int]$Seconds) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        $hwnd = [TaskbarShotNative]::FindWindow($ClassName, [NullString]::Value)
+        if ($hwnd -ne [IntPtr]::Zero) { return $hwnd }
+        Start-Sleep -Milliseconds 50
+    }
+    return [IntPtr]::Zero
+}
+
+function Capture-TaskbarDesktop([string]$Theme, [int]$Dpi, [string]$Scale) {
+    if (-not (Test-Path -LiteralPath $Exe)) {
+        throw "missing exe $Exe"
+    }
+    Set-AppsTheme $Theme
+    $env:RUST_SHELL_THEME = $Theme
+    $env:RUST_SHELL_DPI = "$Dpi"
+    $env:RUST_SHELL_CAPTURE_DESKTOP = '1'
+    $stdoutPath = Join-Path $env:TEMP "rust-shell-taskbar-$Theme-$Scale-stdout.txt"
+    $stderrPath = Join-Path $env:TEMP "rust-shell-taskbar-$Theme-$Scale-stderr.txt"
+    Remove-Item -LiteralPath $stdoutPath, $stderrPath -ErrorAction SilentlyContinue
+    $notepad = Start-Process -FilePath "$env:WINDIR\System32\notepad.exe" -PassThru
+    $proc = Start-Process -FilePath $Exe -ArgumentList '--dev' -PassThru -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+    try {
+        $taskbar = Wait-Window 'RustShellTaskbar' 8
+        if ($taskbar -eq [IntPtr]::Zero) { throw "no taskbar for $Theme $Scale" }
+        $desktop = Wait-Window 'RustShellDesktop' 5
+        Start-Sleep -Seconds 2
+        [void][TaskbarShotNative]::SetCursorPos(8, 8)
+        Start-Sleep -Milliseconds 160
+        $stem = "$Prefix-$Theme-$Scale"
+        if (-not (Save-WindowPng $taskbar (Join-Path $ProofDir "$stem-taskbar.png"))) {
+            throw "taskbar capture failed for $Theme $Scale"
+        }
+        $desktopPath = Join-Path $ProofDir "$stem-desktop.png"
+        if ($desktop -ne [IntPtr]::Zero) {
+            if (-not (Save-WindowPng $desktop $desktopPath)) {
+                throw "desktop capture failed for $Theme $Scale"
+            }
+        } else {
+            Write-Host "desktop_fallback_screen=$Theme-$Scale"
+            Save-ScreenPng $desktopPath
+        }
+        Save-ScreenPng (Join-Path $ProofDir "$stem-screen.png")
+
+        $client = New-Object 'TaskbarShotNative+RECT'
+        [void][TaskbarShotNative]::GetClientRect($taskbar, [ref]$client)
+        $hoverX = [Math]::Min(160, [Math]::Max(96, [int](($client.Right - $client.Left) / 5)))
+        $hoverY = [Math]::Max(1, [int](($client.Bottom - $client.Top) / 2))
+        $lparam = [IntPtr](($hoverY -shl 16) -bor ($hoverX -band 0xFFFF))
+        $screen = New-Object 'TaskbarShotNative+POINT'
+        $screen.X = $hoverX
+        $screen.Y = $hoverY
+        [void][TaskbarShotNative]::ClientToScreen($taskbar, [ref]$screen)
+        [void][TaskbarShotNative]::SetCursorPos($screen.X, $screen.Y)
+        Start-Sleep -Milliseconds 80
+        [void][TaskbarShotNative]::SendMessage($taskbar, 0x0200, [IntPtr]::Zero, $lparam)
+        [void][TaskbarShotNative]::InvalidateRect($taskbar, [IntPtr]::Zero, $true)
+        [void][TaskbarShotNative]::UpdateWindow($taskbar)
+        [void][TaskbarShotNative]::SendMessage($taskbar, 0x000F, [IntPtr]::Zero, [IntPtr]::Zero)
+        Start-Sleep -Milliseconds 80
+        if (-not (Save-WindowPng $taskbar (Join-Path $ProofDir "$stem-taskbar-hover.png"))) {
+            throw "hover capture failed for $Theme $Scale"
+        }
+        [void][TaskbarShotNative]::SendMessage($taskbar, 0x0201, [IntPtr]1, $lparam)
+        Start-Sleep -Milliseconds 120
+        if (-not (Save-WindowPng $taskbar (Join-Path $ProofDir "$stem-taskbar-pressed.png"))) {
+            throw "pressed capture failed for $Theme $Scale"
+        }
+        [void][TaskbarShotNative]::SendMessage($taskbar, 0x0202, [IntPtr]::Zero, $lparam)
+        Start-Sleep -Milliseconds 80
+        $openedByClick = [TaskbarShotNative]::FindWindow('RustShellStart', [NullString]::Value)
+        if ($openedByClick -ne [IntPtr]::Zero) {
+            [void][TaskbarShotNative]::PostMessage($openedByClick, 0x0100, [IntPtr]0x1B, [IntPtr]::Zero)
+            Start-Sleep -Milliseconds 160
+        }
+
+        [void][TaskbarShotNative]::PostMessage($taskbar, 0x0100, [IntPtr]0x0D, [IntPtr]::Zero)
+        $start = Wait-Window 'RustShellStart' 5
+        if ($start -eq [IntPtr]::Zero) { throw "no Start window for $Theme $Scale" }
+        Start-Sleep -Milliseconds 400
+        $openPath = Join-Path $ProofDir "$stem-start-open.png"
+        if (-not (Save-WindowPng $start $openPath)) {
+            throw "start open capture failed for $Theme $Scale"
+        }
+        Start-Sleep -Milliseconds 220
+        $startLate = [TaskbarShotNative]::FindWindow('RustShellStart', [NullString]::Value)
+        $latePath = Join-Path $ProofDir "$stem-start-open-late.png"
+        if ($startLate -ne [IntPtr]::Zero -and (Save-WindowPng $startLate $latePath)) {
+            Write-Host "start_late=$latePath"
+        } elseif (Test-Path -LiteralPath $openPath) {
+            Copy-Item -LiteralPath $openPath -Destination $latePath -Force
+            Write-Host "start_late_best_effort=$latePath"
+        } else {
+            throw "start late capture failed for $Theme $Scale"
+        }
+        $startClose = [TaskbarShotNative]::FindWindow('RustShellStart', [NullString]::Value)
+        if ($startClose -eq [IntPtr]::Zero) { throw "Start closed before escape for $Theme $Scale" }
+        [void][TaskbarShotNative]::PostMessage($startClose, 0x0100, [IntPtr]0x1B, [IntPtr]::Zero)
+        $closeDeadline = (Get-Date).AddSeconds(3)
+        $closed = $false
+        while ((Get-Date) -lt $closeDeadline) {
+            if ([TaskbarShotNative]::FindWindow('RustShellStart', [NullString]::Value) -eq [IntPtr]::Zero) {
+                $closed = $true
+                break
+            }
+            Start-Sleep -Milliseconds 50
+        }
+        Write-Host ("start_closed={0}" -f $closed)
+        if (-not $closed) { throw "Start did not close for $Theme $Scale" }
+        if (-not (Save-WindowPng $taskbar (Join-Path $ProofDir "$stem-taskbar-after-close.png"))) {
+            throw "after-close capture failed for $Theme $Scale"
+        }
+        [void][TaskbarShotNative]::SetCursorPos(8, 8)
+    }
+    finally {
+        if ($proc -and -not $proc.HasExited) {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            $proc.WaitForExit(5000) | Out-Null
+        }
+        if ($notepad -and -not $notepad.HasExited) {
+            Stop-Process -Id $notepad.Id -Force -ErrorAction SilentlyContinue
+        }
+        Remove-Item Env:RUST_SHELL_THEME -ErrorAction SilentlyContinue
+        Remove-Item Env:RUST_SHELL_DPI -ErrorAction SilentlyContinue
+        Remove-Item Env:RUST_SHELL_CAPTURE_DESKTOP -ErrorAction SilentlyContinue
+    }
+}
+
+Add-Type -AssemblyName System.Windows.Forms
+foreach ($theme in @('light', 'dark')) {
+    Capture-TaskbarDesktop $theme 96 '100'
+    Capture-TaskbarDesktop $theme 144 '150'
+}

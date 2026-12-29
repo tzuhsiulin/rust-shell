@@ -50,6 +50,24 @@ jobs:
         run: |
           powershell -File scripts/ci-windows-start-dismiss.ps1 -Exe ".\target\release\rust-shell.exe" -Label branch
           if ($LASTEXITCODE -ne 0) { throw "branch Start dismiss probe failed: $LASTEXITCODE" }
+      - name: Capture taskbar and desktop screenshots
+        shell: pwsh
+        run: |
+          $shots = Join-Path $env:RUNNER_TEMP 'taskbar-desktop-shots'
+          New-Item -ItemType Directory -Force -Path $shots | Out-Null
+          git worktree add --detach "$env:RUNNER_TEMP\main-taskbar" origin/main
+          cargo build --workspace --release --locked --manifest-path "$env:RUNNER_TEMP\main-taskbar\Cargo.toml" --target-dir "$env:RUNNER_TEMP\main-taskbar-target"
+          powershell -File scripts/ci-windows-taskbar-shots.ps1 -Exe "$env:RUNNER_TEMP\main-taskbar-target\release\rust-shell.exe" -ProofDir $shots -Prefix before
+          if ($LASTEXITCODE -ne 0) { throw "before taskbar capture failed: $LASTEXITCODE" }
+          powershell -File scripts/ci-windows-taskbar-shots.ps1 -Exe ".\target\release\rust-shell.exe" -ProofDir $shots -Prefix after
+          if ($LASTEXITCODE -ne 0) { throw "after taskbar capture failed: $LASTEXITCODE" }
+      - name: Upload taskbar and desktop screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: taskbar-desktop-shots
+          path: ${{ runner.temp }}/taskbar-desktop-shots
+          if-no-files-found: warn
       - name: Prove Start icon extraction
         shell: pwsh
         run: powershell -File scripts/ci-windows-start-icons.ps1

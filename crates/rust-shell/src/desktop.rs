@@ -5,9 +5,9 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::HBRUSH;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetSystemMetrics, LoadCursorW, RegisterClassW, SetWindowPos,
-    ShowWindow, HWND_BOTTOM, IDC_ARROW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
-    WM_PAINT, WM_WINDOWPOSCHANGING, WNDCLASSW, WINDOWPOS, WS_POPUP,
+    ShowWindow, HWND_BOTTOM, IDC_ARROW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WINDOWPOS, WM_PAINT,
+    WM_SETTINGCHANGE, WM_WINDOWPOSCHANGING, WNDCLASSW, WS_POPUP,
 };
 
 pub const CLASS_NAME: windows::core::PCWSTR = w!("RustShellDesktop");
@@ -76,6 +76,10 @@ unsafe extern "system" fn wnd_proc(
     match msg {
         WM_PAINT => {
             crate::app::paint_desktop(hwnd);
+            LRESULT(0)
+        }
+        WM_SETTINGCHANGE => {
+            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, true);
             LRESULT(0)
         }
         WM_WINDOWPOSCHANGING => {

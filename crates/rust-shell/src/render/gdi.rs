@@ -6,7 +6,7 @@ use rust_shell_core::{
     StartFocus, StartView, TaskbarLayout, START_GLYPH_STROKE, START_TILE_ICON, TYPE_BODY,
     TYPE_CAPTION, TYPE_JUMP,
 };
-use windows::core::PCWSTR;
+use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
     Arc, BeginPaint, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse,
@@ -15,7 +15,11 @@ use windows::Win32::Graphics::Gdi::{
     DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_BOLD, FW_NORMAL,
     FW_SEMIBOLD, HDC, NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
 };
-use windows::Win32::UI::WindowsAndMessaging::{DrawIconEx, GetClientRect, DI_NORMAL, HICON};
+use windows::Win32::System::Ole::{IPicture, OleLoadPicturePath};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DrawIconEx, GetClientRect, SystemParametersInfoW, DI_NORMAL, HICON, SPI_GETDESKWALLPAPER,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HitTarget {
@@ -87,8 +91,8 @@ pub fn paint_desktop(hwnd: HWND, theme: Theme) {
         let hdc = BeginPaint(hwnd, &mut ps);
         let mut rect = RECT::default();
         let _ = GetClientRect(hwnd, &mut rect);
-        // Content layer: opaque fill, never acrylic.
         fill(hdc, &rect, theme.background);
+        paint_wallpaper(hdc, rect);
         let _ = EndPaint(hwnd, &ps);
     }
 }
@@ -174,10 +178,12 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
             label.right -= scale_px(8, paint.layout.dpi);
             draw_label(hdc, label, &window.title, false);
             if window.active {
-                fill(
+                fill_round_radius(
                     hdc,
                     &to_win(active_pip(*slot, paint.layout.dpi)),
                     paint.theme.accent,
+                    paint.layout.dpi,
+                    2,
                 );
             }
             hits.push((button, HitTarget::Window(window.hwnd)));
@@ -1218,6 +1224,63 @@ fn mix(base: u32, over: u32, alpha: u32) -> u32 {
         ((b * (255 - alpha) + o * alpha) / 255) & 255
     };
     blend(0) | (blend(8) << 8) | (blend(16) << 16)
+}
+
+fn desktop_wallpaper_path() -> Option<Vec<u16>> {
+    let mut path = vec![0u16; 260];
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETDESKWALLPAPER,
+            path.len() as u32,
+            Some(path.as_mut_ptr().cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    if ok.is_err() || path[0] == 0 {
+        None
+    } else {
+        Some(path)
+    }
+}
+
+fn paint_wallpaper(hdc: HDC, rect: RECT) {
+    let Some(path) = desktop_wallpaper_path() else {
+        return;
+    };
+    unsafe {
+        let mut raw = std::ptr::null_mut();
+        if OleLoadPicturePath(
+            PCWSTR(path.as_ptr()),
+            None::<&windows::core::IUnknown>,
+            None,
+            0,
+            &IPicture::IID,
+            &mut raw,
+        )
+        .is_err()
+            || raw.is_null()
+        {
+            return;
+        }
+        let picture = IPicture::from_raw(raw);
+        let width = picture.Width().unwrap_or(0);
+        let height = picture.Height().unwrap_or(0);
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let _ = picture.Render(
+            hdc,
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            0,
+            height,
+            width,
+            -height,
+            std::ptr::null(),
+        );
+    }
 }
 
 fn fill(hdc: HDC, rect: &RECT, color: u32) {
