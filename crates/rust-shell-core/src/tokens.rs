@@ -23,20 +23,25 @@ pub const TYPE_SUBTITLE: i32 = 20;
 /// Start popup metrics at 96 DPI.
 pub const START_WIDTH: i32 = 480;
 pub const START_HEIGHT: i32 = 640;
-pub const START_PINNED_COUNT: usize = 8;
+pub const START_PINNED_COUNT: usize = 12;
+pub const START_RECOMMENDED_COUNT: usize = 4;
 pub const START_PINNED_COLS: i32 = 4;
 pub const START_TILE: i32 = 96;
+pub const START_TILE_HEIGHT: i32 = 80;
 pub const START_LIST_ROW: i32 = 40;
 pub const START_FOOTER: i32 = 56;
 pub const START_ICON: i32 = 24;
-pub const START_TILE_ICON: i32 = 32;
+pub const START_TILE_ICON: i32 = 40;
+pub const START_FOOTER_HIT: i32 = 40;
 
 /// Taskbar metrics at 96 DPI.
 pub const TASKBAR_HEIGHT: i32 = 48;
 pub const TASKBAR_BUTTON: i32 = 40;
 pub const TASKBAR_START_WIDTH: i32 = 72;
-pub const TASKBAR_WINDOW_WIDTH: i32 = 128;
-pub const TASKBAR_CLOCK_WIDTH: i32 = 88;
+pub const TASKBAR_WINDOW_MIN: i32 = 72;
+pub const TASKBAR_WINDOW_MAX: i32 = 168;
+pub const TASKBAR_CLOCK_WIDTH: i32 = 96;
+pub const TASKBAR_ICON: i32 = 20;
 pub const ACTIVE_PIP_WIDTH: i32 = 16;
 pub const ACTIVE_PIP_HEIGHT: i32 = 3;
 
@@ -110,10 +115,17 @@ mod tests {
             SPACE_4,
             TASKBAR_HEIGHT,
             TASKBAR_BUTTON,
+            TASKBAR_WINDOW_MIN,
+            TASKBAR_WINDOW_MAX,
+            TASKBAR_CLOCK_WIDTH,
+            TASKBAR_ICON,
             START_WIDTH,
             START_HEIGHT,
             START_TILE,
+            START_TILE_HEIGHT,
+            START_TILE_ICON,
             START_LIST_ROW,
+            START_FOOTER_HIT,
             START_FOOTER,
             TYPE_SUBTITLE,
         ] {

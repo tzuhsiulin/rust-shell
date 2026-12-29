@@ -10,7 +10,9 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -63,7 +65,9 @@ def render(scene: dict, titles: list[str], hover: str | None, out: Path) -> None
     scale = scene["dpi"] / 96
     image = Image.new("RGB", (scene["width"], scene["height"]), colorref(scene["background"]))
     draw = ImageDraw.Draw(image)
-    hair = (180, 180, 180) if scene["dark"] else (96, 96, 96)
+    bg = colorref(scene["background"])
+    subtle = colorref(scene.get("subtle", scene["foreground"]))
+    hair = tuple((b * 207 + s * 48) // 255 for b, s in zip(bg, subtle))
     draw.line([(0, 0), (scene["width"], 0)], fill=hair)
     body = font(max(12, int(14 * scale)))
     caption = font(max(10, int(12 * scale)))
@@ -108,9 +112,13 @@ def render(scene: dict, titles: list[str], hover: str | None, out: Path) -> None
             fill=colorref(scene["accent"]),
         )
     clock = scene["clock"]
-    cx = (clock["left"] + clock["right"]) / 2
-    draw.text((cx, (clock["top"] + clock["bottom"]) / 2 - int(6 * scale)), "17:08", fill=colorref(scene["foreground"]), font=body, anchor="mm")
-    draw.text((cx, (clock["top"] + clock["bottom"]) / 2 + int(8 * scale)), "12/29", fill=colorref(scene.get("subtle", scene["foreground"])), font=caption, anchor="mm")
+    now = datetime.now(ZoneInfo("Asia/Taipei"))
+    time_text = now.strftime("%H:%M")
+    date_text = now.strftime("%Y/%m/%d")
+    right = clock["right"] - int(4 * scale)
+    mid = (clock["top"] + clock["bottom"]) / 2
+    draw.text((right, mid - int(8 * scale)), time_text, fill=colorref(scene["foreground"]), font=body, anchor="rm")
+    draw.text((right, mid + int(8 * scale)), date_text, fill=subtle, font=caption, anchor="rm")
     desktop = Image.new("RGB", (scene["width"], scene["height"] + int(220 * scale)), (18, 18, 20) if scene["dark"] else (232, 236, 240))
     desktop.paste(image, (0, desktop.height - scene["height"]))
     desktop.save(out)

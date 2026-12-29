@@ -6,9 +6,29 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 FONT = "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"
+APPS = [
+    "記事本",
+    "設定",
+    "檔案總管",
+    "小算盤",
+    "終端機",
+    "相片",
+    "時鐘",
+    "郵件",
+    "行事曆",
+    "Microsoft Store",
+    "工作管理員",
+    "控制台",
+    "命令提示字元",
+    "錄音機",
+    "剪取工具",
+    "Sticky Notes",
+    "WordPad",
+    "步驟錄製",
+]
 
 
 def font(size: int):
@@ -17,79 +37,231 @@ def font(size: int):
     return ImageFont.load_default()
 
 
-def render(path: Path, dark: bool, query: str, focus: str, power_open: bool) -> None:
-    width, height = 480, 640
-    bg = (32, 32, 32) if dark else (243, 243, 243)
+def draw_search_glyph(draw: ImageDraw.ImageDraw, box: list[int], color: tuple[int, int, int]) -> None:
+    left, top, right, bottom = box
+    cx = (left + right) // 2 - 1
+    cy = (top + bottom) // 2 - 1
+    draw.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], outline=color, width=1)
+    draw.line([(cx + 5, cy + 5), (cx + 10, cy + 10)], fill=color, width=1)
+
+
+def draw_power_glyph(draw: ImageDraw.ImageDraw, box: list[int], color: tuple[int, int, int]) -> None:
+    left, top, right, bottom = box
+    cx = (left + right) // 2
+    cy = (top + bottom) // 2 + 1
+    draw.arc([cx - 7, cy - 7, cx + 7, cy + 7], start=40, end=320, fill=color, width=1)
+    draw.line([(cx, cy - 9), (cx, cy - 1)], fill=color, width=1)
+
+
+def panel_metrics(query: str) -> tuple[int, list[str], list[str], list[str]]:
+    searching = bool(query)
+    items = [name for name in APPS if (not searching) or query.lower() in name.lower() or query in name]
+    if searching:
+        pinned, recommended, listed = [], [], items
+    else:
+        pinned, rest = items[:12], items[12:]
+        recommended, listed = rest[:4], rest[4:]
+    y = 16 + 40 + 16
+    if pinned:
+        y += 20 + 8
+        rows = (len(pinned) + 3) // 4
+        y += rows * 80 + max(rows - 1, 0) * 8 + 16
+    else:
+        y = 16 + 40 + 12
+    if recommended:
+        rec_rows = (len(recommended) + 1) // 2
+        y += 20 + 4 + rec_rows * 40 + 12
+    if listed:
+        cols = 1 if searching else 2
+        rows = (len(listed) + cols - 1) // cols
+        y += 20 + 4 + rows * 40
+    height = min(640, max(192, y + 16 + 56))
+    return height, pinned, recommended, listed
+
+
+def render_panel(dark: bool, query: str, focus: str, power_open: bool) -> Image.Image:
+    width, height, pinned, recommended, listed = (480, *panel_metrics(query))
+    bg = (36, 36, 40) if dark else (236, 238, 241)
     fg = (243, 243, 243) if dark else (26, 26, 26)
-    muted = (45, 45, 45) if dark else (229, 229, 229)
-    hover = (62, 62, 62) if dark else (218, 218, 218)
+    muted = (52, 52, 58) if dark else (226, 228, 232)
+    hover = (68, 68, 74) if dark else (214, 216, 220)
     subtle = (180, 180, 180) if dark else (96, 96, 96)
     accent = (96, 165, 250) if dark else (0, 95, 184)
-    stroke = (80, 80, 80) if dark else (200, 200, 200)
-    image = Image.new("RGB", (width, height), bg)
+    stroke = (92, 92, 98) if dark else (188, 190, 196)
+    image = Image.new("RGBA", (width, height), (*bg, 255))
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle([0, 0, width - 1, height - 1], radius=8, outline=stroke)
     body = font(14)
     caption = font(12)
-    title = font(20)
-    items = ["記事本", "設定", "檔案總管", "小算盤", "終端機", "相片", "時鐘", "郵件", "行事曆", "Microsoft Store"]
     searching = bool(query)
-    if searching:
-        items = [name for name in items if query.lower() in name.lower() or query in name]
-        pinned, listed = [], items
-    else:
-        pinned, listed = items[:8], items[8:]
     search = [16, 16, 464, 56]
     draw.rounded_rectangle(search, radius=4, fill=muted, outline=accent if focus == "search" else muted, width=2)
-    draw.text((28, 36), "⌕", fill=subtle, font=body, anchor="lm")
-    draw.text((48, 36), query or "搜尋應用程式", fill=subtle if not query else fg, font=body, anchor="lm")
+    draw_search_glyph(draw, [28, 24, 48, 48], subtle)
+    draw.text((52, 36), query or "搜尋應用程式", fill=subtle if not query else fg, font=body, anchor="lm")
     y = 72
+    visible = 0
     if pinned:
         draw.text((16, y), "已釘選", fill=subtle, font=caption)
-        y += 24
+        y += 28
         for index, name in enumerate(pinned):
             col, row = index % 4, index // 4
             left = 16 + col * 112 + 8
-            top = y + row * 104
+            top = y + row * 88
             selected = focus == f"item-{index}"
-            draw.rounded_rectangle([left, top, left + 96, top + 96], radius=4, fill=hover if selected else bg)
-            draw.rounded_rectangle([left + 32, top + 12, left + 64, top + 44], radius=4, fill=muted)
+            draw.rounded_rectangle([left, top, left + 96, top + 80], radius=4, fill=hover if selected else bg)
+            icon = [left + 28, top + 8, left + 68, top + 48]
+            draw.rounded_rectangle(icon, radius=4, fill=muted)
             draw.text((left + 48, top + 28), name[0], fill=fg, font=body, anchor="mm")
-            draw.text((left + 48, top + 72), name, fill=fg, font=caption, anchor="mm")
-        y += 216
-    if listed:
-        draw.text((16, y), "搜尋結果" if searching else "所有應用程式", fill=subtle, font=caption)
+            draw.text((left + 48, top + 64), name, fill=fg, font=caption, anchor="mm")
+        rows = (len(pinned) + 3) // 4
+        y += rows * 80 + max(rows - 1, 0) * 8 + 16
+        visible = len(pinned)
+    if recommended:
+        draw.text((16, y), "推薦", fill=subtle, font=caption)
         y += 24
-        for index, name in enumerate(listed):
-            visible = (0 if searching else 8) + index
-            row = [16, y, 464, y + 40]
+        rec_w = (448 - 8) // 2
+        for index, name in enumerate(recommended):
+            col, row_i = index % 2, index // 2
+            left = 16 + col * (rec_w + 8)
+            top = y + row_i * 40
             selected = focus == f"item-{visible}"
+            row = [left, top, left + rec_w, top + 40]
             if selected:
                 draw.rounded_rectangle(row, radius=4, fill=hover)
-            draw.rounded_rectangle([28, y + 8, 52, y + 32], radius=4, fill=muted)
-            draw.text((40, y + 20), name[0], fill=fg, font=caption, anchor="mm")
-            draw.text((64, y + 20), name, fill=fg, font=body, anchor="lm")
-            y += 40
-    draw.rectangle([0, 584, 480, 640], fill=muted)
-    draw.rounded_rectangle([16, 592, 240, 632], radius=4, fill=hover if focus == "user" else muted)
-    draw.ellipse([20, 596, 52, 628], fill=accent)
-    draw.text((36, 612), "U", fill=bg, font=body, anchor="mm")
-    draw.text((60, 612), "shelltest", fill=fg, font=body, anchor="lm")
-    draw.rounded_rectangle([424, 592, 464, 632], radius=4, fill=hover if focus == "power" else muted)
-    draw.arc([432, 600, 456, 624], start=40, end=320, fill=fg, width=2)
-    draw.line([(444, 598), (444, 610)], fill=fg, width=2)
+            draw.rounded_rectangle([left + 12, top + 8, left + 36, top + 32], radius=4, fill=muted)
+            draw.text((left + 24, top + 20), name[0], fill=fg, font=caption, anchor="mm")
+            draw.text((left + 48, top + 20), name, fill=fg, font=body, anchor="lm")
+            visible += 1
+        y += ((len(recommended) + 1) // 2) * 40 + 12
+    cols = 1 if searching else 2
+    list_w = 448 if cols == 1 else (448 - 8) // 2
+    shown = []
+    if listed:
+        probe = y + 24
+        shown = [
+            name
+            for i, name in enumerate(listed)
+            if probe + ((i // cols) + 1) * 40 <= height - 56 - 8
+        ]
+    if shown:
+        draw.text((16, y), "搜尋結果" if searching else "所有應用程式", fill=subtle, font=caption)
+        y += 24
+        for index, name in enumerate(shown):
+            col, row_i = index % cols, index // cols
+            left = 16 + col * (list_w + 8)
+            top = y + row_i * 40
+            selected = focus == f"item-{visible}"
+            row = [left, top, left + list_w, top + 40]
+            if selected:
+                draw.rounded_rectangle(row, radius=4, fill=hover)
+            draw.rounded_rectangle([left + 12, top + 8, left + 36, top + 32], radius=4, fill=muted)
+            draw.text((left + 24, top + 20), name[0], fill=fg, font=caption, anchor="mm")
+            draw.text((left + 48, top + 20), name, fill=fg, font=body, anchor="lm")
+            visible += 1
+        y += ((len(shown) + cols - 1) // cols) * 40
+    footer_top = height - 56
+    draw.rectangle([0, footer_top, width, height], fill=muted)
+    hit_top = footer_top + 8
+    draw.rounded_rectangle([16, hit_top, 240, hit_top + 40], radius=4, fill=hover if focus == "user" else muted)
+    draw.ellipse([20, hit_top + 4, 52, hit_top + 36], fill=accent)
+    draw.text((36, hit_top + 20), "U", fill=bg, font=body, anchor="mm")
+    draw.text((60, hit_top + 20), "shelltest", fill=fg, font=body, anchor="lm")
+    power = [424, hit_top, 464, hit_top + 40]
+    draw.rounded_rectangle(power, radius=4, fill=hover if focus in {"power", "shutdown"} else muted)
+    draw_power_glyph(draw, power, fg)
     if power_open:
-        menu = [264, 432, 464, 580]
+        menu_bottom = footer_top - 4
+        menu_top = menu_bottom - 152
+        menu = [264, menu_top, 464, menu_bottom]
         draw.rounded_rectangle(menu, radius=8, fill=bg, outline=stroke)
         labels = [("logoff", "登出"), ("restart", "重新啟動"), ("shutdown", "關機"), ("explorer", "開啟檔案總管")]
-        my = 436
+        my = menu_top + 4
         for key, label in labels:
             row = [268, my, 460, my + 36]
             if focus == key:
                 draw.rounded_rectangle(row, radius=4, fill=hover)
             draw.text((280, my + 18), label, fill=fg, font=body, anchor="lm")
             my += 36
-    image.save(path)
+    mask = Image.new("L", (width, height), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, width - 1, height - 1], radius=8, fill=255)
+    image.putalpha(mask)
+    stroke_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    ImageDraw.Draw(stroke_layer).rounded_rectangle([0, 0, width - 1, height - 1], radius=8, outline=(*stroke, 255))
+    image = Image.alpha_composite(image, stroke_layer)
+    return image
+
+
+def compose_preview(panel: Image.Image, dark: bool) -> Image.Image:
+    pad = 28
+    canvas = Image.new("RGB", (panel.width + pad * 2, panel.height + pad * 2), (32, 36, 44) if dark else (92, 122, 156))
+    shadow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    shade = Image.new("RGBA", panel.size, (0, 0, 0, 90 if dark else 70))
+    shadow.paste(shade, (pad + 2, pad + 8), panel.split()[-1])
+    shadow = shadow.filter(ImageFilter.GaussianBlur(12))
+    canvas = Image.alpha_composite(canvas.convert("RGBA"), shadow)
+    canvas.paste(panel, (pad, pad), panel)
+    return canvas.convert("RGB")
+
+
+def win11_reference(dark: bool) -> Image.Image:
+    width, height = 480, 640
+    bg = (32, 32, 32) if dark else (243, 243, 243)
+    fg = (243, 243, 243) if dark else (26, 26, 26)
+    muted = (45, 45, 45) if dark else (229, 229, 229)
+    subtle = (180, 180, 180) if dark else (96, 96, 96)
+    image = Image.new("RGB", (width, height), bg)
+    draw = ImageDraw.Draw(image)
+    caption = font(12)
+    body = font(14)
+    draw.rounded_rectangle([0, 0, width - 1, height - 1], radius=8, outline=(80, 80, 80) if dark else (200, 200, 200))
+    draw.rounded_rectangle([24, 24, 456, 60], radius=4, fill=muted)
+    draw_search_glyph(draw, [36, 30, 56, 54], subtle)
+    draw.text((64, 42), "搜尋應用程式、設定和文件", fill=subtle, font=body, anchor="lm")
+    draw.text((24, 80), "已釘選", fill=subtle, font=caption)
+    names = ["Edge", "Word", "Excel", "Store", "相片", "設定"]
+    for index, name in enumerate(names * 3):
+        col, row = index % 6, index // 6
+        left = 24 + col * 72
+        top = 108 + row * 88
+        draw.rounded_rectangle([left + 16, top, left + 56, top + 40], radius=4, fill=muted)
+        draw.text((left + 36, top + 20), name[0], fill=fg, font=caption, anchor="mm")
+        draw.text((left + 36, top + 56), name, fill=fg, font=caption, anchor="mm")
+    draw.text((24, 380), "推薦", fill=subtle, font=caption)
+    for index, name in enumerate(["記事本", "郵件", "行事曆", "終端機"]):
+        col, row = index % 2, index // 2
+        left = 24 + col * 216
+        top = 408 + row * 52
+        draw.rounded_rectangle([left, top, left + 204, top + 44], radius=4, fill=muted)
+        draw.rounded_rectangle([left + 8, top + 8, left + 36, top + 36], radius=4, fill=bg)
+        draw.text((left + 48, top + 22), name, fill=fg, font=body, anchor="lm")
+    draw.rectangle([0, 584, 480, 640], fill=muted)
+    draw.ellipse([24, 596, 56, 628], fill=(0, 95, 184) if not dark else (96, 165, 250))
+    draw.text((68, 612), "使用者", fill=fg, font=body, anchor="lm")
+    draw_power_glyph(draw, [424, 592, 464, 632], fg)
+    return image
+
+
+def render(path: Path, dark: bool, query: str, focus: str, power_open: bool) -> None:
+    compose_preview(render_panel(dark, query, focus, power_open), dark).save(path)
+
+
+def render_compare(path: Path, dark: bool) -> None:
+    ours = compose_preview(render_panel(dark, "", "search", False), dark)
+    reference = win11_reference(dark)
+    gap = 24
+    header = 36
+    canvas = Image.new(
+        "RGB",
+        (ours.width + reference.width + gap * 3, max(ours.height, reference.height + 56) + header + gap),
+        (24, 24, 24) if dark else (248, 248, 248),
+    )
+    draw = ImageDraw.Draw(canvas)
+    caption = font(14)
+    fg = (243, 243, 243) if dark else (26, 26, 26)
+    draw.text((gap, 12), "Windows 11 Start 結構參考", fill=fg, font=caption)
+    draw.text((gap * 2 + reference.width, 12), "rust-shell Start", fill=fg, font=caption)
+    canvas.paste(reference, (gap, header))
+    canvas.paste(ours, (gap * 2 + reference.width, header + 28))
+    canvas.save(path)
 
 
 def main() -> int:
@@ -104,6 +276,10 @@ def main() -> int:
     for name, dark, query, focus, power_open in shots:
         render(out / name, dark, query, focus, power_open)
         print(out / name)
+    render_compare(out / "start-vs-win11-light.png", False)
+    render_compare(out / "start-vs-win11-dark.png", True)
+    print(out / "start-vs-win11-light.png")
+    print(out / "start-vs-win11-dark.png")
     return 0
 
 

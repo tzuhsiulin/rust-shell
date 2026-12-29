@@ -12,8 +12,8 @@ use crate::taskbar;
 use crate::theme::{apply_fluent_chrome, effect_settings, Theme};
 use crate::window_list::{activate_window, enumerate_task_windows, TaskWindow};
 use rust_shell_core::{
-    filter_start_indices, scale_px, start_scene, EffectsLayer, StartFocus, TaskbarLayout,
-    START_HEIGHT, START_WIDTH,
+    filter_start_indices, scale_px, split_start_browse, start_popup_height, start_scene,
+    EffectsLayer, StartFocus, TaskbarLayout, START_WIDTH,
 };
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -26,10 +26,10 @@ use windows::Win32::System::Shutdown::{
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    GetWindowTextW, LoadCursorW, RegisterClassW, SendMessageW, SetWindowLongPtrW, ShowWindow,
-    TranslateMessage, EN_CHANGE, ES_AUTOHSCROLL, GWLP_WNDPROC, HMENU, IDC_ARROW, MSG, SW_SHOW,
-    WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONUP, WM_PAINT, WNDCLASSW,
-    WNDPROC, WS_CHILD, WS_POPUP, WS_VISIBLE,
+    GetWindowTextW, LoadCursorW, RegisterClassW, SendMessageW, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, TranslateMessage, EN_CHANGE, ES_AUTOHSCROLL, GWLP_WNDPROC, HMENU, IDC_ARROW, MSG,
+    SET_WINDOW_POS_FLAGS, SWP_NOZORDER, SW_SHOW, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY,
+    WM_KEYDOWN, WM_LBUTTONUP, WM_PAINT, WNDCLASSW, WNDPROC, WS_CHILD, WS_POPUP, WS_VISIBLE,
 };
 
 const START_CLASS: windows::core::PCWSTR = w!("RustShellStart");
@@ -321,7 +321,11 @@ fn open_start() -> windows::core::Result<()> {
         let taskbar = STATE.with(|state| HWND(state.borrow().taskbar as *mut _));
         let dpi = dpi_for_window(taskbar);
         let width = scale_px(START_WIDTH, dpi);
-        let height = scale_px(START_HEIGHT, dpi);
+        let items = enumerate_start_menu();
+        let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
+        let visible = filter_start_indices(&names, "");
+        let (pinned, recommended, list) = split_start_browse(visible.len(), false);
+        let height = start_popup_height(dpi, pinned, recommended, list);
         let mut rect = RECT::default();
         let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(taskbar, &mut rect);
         let hwnd = CreateWindowExW(
@@ -343,7 +347,7 @@ fn open_start() -> windows::core::Result<()> {
         STATE.with(|state| {
             let mut state = state.borrow_mut();
             state.start = hwnd.0 as isize;
-            state.start_items = enumerate_start_menu();
+            state.start_items = items;
             state.start_query.clear();
             state.start_focus = StartFocus::Search;
             state.power_open = false;
@@ -381,6 +385,7 @@ fn create_search_edit(parent: HWND, dpi: u32) -> windows::core::Result<()> {
             rect.right - rect.left,
             rect.bottom - rect.top,
             dpi,
+            0,
             0,
             0,
             false,
@@ -438,6 +443,32 @@ unsafe extern "system" fn edit_proc(
     CallWindowProcW(proc, hwnd, msg, wparam, lparam)
 }
 
+fn resize_start_popup(state: &AppState) {
+    if state.start == 0 || state.taskbar == 0 {
+        return;
+    }
+    let hwnd = HWND(state.start as *mut _);
+    let taskbar = HWND(state.taskbar as *mut _);
+    let dpi = dpi_for_window(taskbar);
+    let searching = !state.start_query.trim().is_empty();
+    let (pinned, recommended, list) = split_start_browse(state.start_visible.len(), searching);
+    let width = scale_px(START_WIDTH, dpi);
+    let height = start_popup_height(dpi, pinned, recommended, list);
+    unsafe {
+        let mut rect = RECT::default();
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(taskbar, &mut rect);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            rect.left + scale_px(12, dpi),
+            rect.top - height - scale_px(8, dpi),
+            width,
+            height,
+            SET_WINDOW_POS_FLAGS(SWP_NOZORDER.0),
+        );
+    }
+}
+
 fn refresh_start_visible(state: &mut AppState) {
     let names: Vec<&str> = state
         .start_items
@@ -457,10 +488,10 @@ fn refresh_start_visible(state: &mut AppState) {
 }
 
 fn read_search_query() {
-    STATE.with(|state| {
+    let start = STATE.with(|state| {
         let mut state = state.borrow_mut();
         if state.start_edit == 0 {
-            return;
+            return 0;
         }
         let mut buf = [0u16; 256];
         let len =
@@ -468,10 +499,12 @@ fn read_search_query() {
         state.start_query = String::from_utf16_lossy(&buf[..len]);
         refresh_start_visible(&mut state);
         request_start_icons(&mut state);
-        if state.start != 0 {
-            invalidate(HWND(state.start as *mut _));
-        }
+        state.start
     });
+    if start != 0 {
+        STATE.with(|state| resize_start_popup(&state.borrow()));
+        invalidate(HWND(start as *mut _));
+    }
 }
 
 fn close_start() {
@@ -838,12 +871,12 @@ fn hit(rect: RECT, x: i32, y: i32) -> bool {
 
 fn clock_text() -> String {
     let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    format!("{:02}:{:02}", now.wHour, now.wMinute)
+    rust_shell_core::format_taskbar_time(now.wHour, now.wMinute)
 }
 
 fn date_text() -> String {
     let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    format!("{}/{}", now.wMonth, now.wDay)
+    rust_shell_core::format_taskbar_date(now.wYear, now.wMonth, now.wDay)
 }
 
 fn request_taskbar_icons(state: &mut AppState) {

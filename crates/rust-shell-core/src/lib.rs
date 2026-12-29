@@ -3,6 +3,7 @@
 //! Win32 calls stay in the `rust-shell` and `rust-shell-guard` binaries so this
 //! crate can be unit-tested on any host, including CI.
 
+pub mod clock;
 pub mod crash;
 pub mod effects;
 pub mod history;
@@ -17,6 +18,7 @@ pub mod start_menu;
 pub mod tokens;
 pub mod window_filter;
 
+pub use clock::{format_taskbar_date, format_taskbar_time};
 pub use crash::{CrashDecision, CrashPolicy, CrashTracker};
 pub use effects::{EffectSettings, EffectsLayer, MaterialSurface, NullEffects};
 pub use history::{
@@ -27,14 +29,17 @@ pub use liveness::{judge_liveness, Liveness, LivenessSample};
 pub use monitors::{place_all, place_bottom_taskbar, MonitorGeom, TaskbarPlacement};
 pub use paths::{guard_log_dir, install_dir, DISABLE_MARKER_NAME};
 pub use perf::{COLD_START_BUDGET_MS, FILTER_10K_BUDGET_US, IDLE_WORKING_SET_BUDGET};
-pub use scene::{active_pip, start_scene, taskbar_scene, Rect, StartScene, TaskbarScene};
+pub use scene::{
+    active_pip, start_popup_height, start_scene, taskbar_button_width, taskbar_scene, Rect,
+    StartScene, TaskbarScene,
+};
 pub use shell_events::{shell_hook_needs_window_refresh, win_event_needs_window_refresh};
 pub use start_menu::{
     filter_start_indices, is_shortcut_file, shortcut_display_name, split_start_browse,
     start_item_matches, StartFocus, StartMenuRoot,
 };
 pub use tokens::{
-    Palette, RADIUS_CONTROL, RADIUS_OVERLAY, START_HEIGHT, START_WIDTH, TYPE_BODY, TYPE_CAPTION,
-    TYPE_SUBTITLE,
+    Palette, RADIUS_CONTROL, RADIUS_OVERLAY, START_HEIGHT, START_TILE_HEIGHT, START_TILE_ICON,
+    START_WIDTH, TYPE_BODY, TYPE_CAPTION, TYPE_SUBTITLE,
 };
 pub use window_filter::{is_taskbar_window, WindowSnapshot};

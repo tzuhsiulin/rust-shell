@@ -67,13 +67,15 @@ pub fn filter_start_indices(names: &[impl AsRef<str>], query: &str) -> Vec<usize
         .collect()
 }
 
-/// Split a browse list into a pinned grid and the remaining app list.
-pub fn split_start_browse(visible: usize, searching: bool) -> (usize, usize) {
+/// Split a browse list into pinned tiles, a recommended band, and the rest.
+pub fn split_start_browse(visible: usize, searching: bool) -> (usize, usize, usize) {
     if searching {
-        (0, visible)
+        (0, 0, visible)
     } else {
         let pinned = visible.min(crate::tokens::START_PINNED_COUNT);
-        (pinned, visible.saturating_sub(pinned))
+        let rest = visible.saturating_sub(pinned);
+        let recommended = rest.min(crate::tokens::START_RECOMMENDED_COUNT);
+        (pinned, recommended, rest.saturating_sub(recommended))
     }
 }
 
@@ -180,8 +182,9 @@ mod tests {
 
     #[test]
     fn browse_splits_into_pinned_grid_and_list() {
-        assert_eq!(split_start_browse(12, false), (8, 4));
-        assert_eq!(split_start_browse(3, false), (3, 0));
-        assert_eq!(split_start_browse(12, true), (0, 12));
+        assert_eq!(split_start_browse(20, false), (12, 4, 4));
+        assert_eq!(split_start_browse(14, false), (12, 2, 0));
+        assert_eq!(split_start_browse(3, false), (3, 0, 0));
+        assert_eq!(split_start_browse(12, true), (0, 0, 12));
     }
 }

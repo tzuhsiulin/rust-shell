@@ -3,16 +3,16 @@ use crate::theme::{rgb, Theme};
 use crate::window_list::TaskWindow;
 use rust_shell_core::{
     active_pip, scale_px, split_start_browse, start_scene, taskbar_scene, Rect, StartFocus,
-    TaskbarLayout, TYPE_BODY, TYPE_CAPTION,
+    TaskbarLayout, START_TILE_ICON, TYPE_BODY, TYPE_CAPTION,
 };
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint,
-    FillRect, GetStockObject, RoundRect, SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY,
-    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE,
-    DT_VCENTER, FF_DONTCARE, FW_NORMAL, FW_SEMIBOLD, HDC, NULL_BRUSH, OUT_DEFAULT_PRECIS,
-    PAINTSTRUCT, PS_SOLID, TRANSPARENT,
+    Arc, BeginPaint, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse,
+    EndPaint, FillRect, GetStockObject, LineTo, MoveToEx, RoundRect, SelectObject, SetBkMode,
+    SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DT_CENTER,
+    DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_NORMAL, FW_SEMIBOLD, HDC,
+    NULL_BRUSH, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DrawIconEx, GetClientRect, DI_NORMAL, HICON};
 
@@ -82,7 +82,7 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
             right: rect.right,
             bottom: rect.top + 1,
         };
-        fill(hdc, &hairline, paint.theme.subtle);
+        fill(hdc, &hairline, hairline_color(paint.theme));
         let font = ui_font(
             paint.layout.dpi,
             TYPE_BODY,
@@ -99,11 +99,16 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, COLORREF(paint.theme.foreground));
 
+        let titles: Vec<&str> = paint
+            .windows
+            .iter()
+            .map(|window| window.title.as_str())
+            .collect();
         let scene = taskbar_scene(
             rect.right - rect.left,
             rect.bottom - rect.top,
             paint.layout.dpi,
-            paint.windows.len(),
+            &titles,
         );
         let start = to_win(scene.start);
         let start_fill = if paint.pressed == Some(HitTarget::Start) {
@@ -165,14 +170,20 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
                 paint.layout.dpi,
             );
         }
+        let stack = scale_px(28, paint.layout.dpi);
+        let stack_top = clock.top + (clock.bottom - clock.top - stack) / 2;
         let mut time = clock;
-        time.bottom = clock.top + (clock.bottom - clock.top) / 2 + scale_px(2, paint.layout.dpi);
-        draw_label(hdc, time, paint.clock, true);
+        time.top = stack_top;
+        time.bottom = stack_top + scale_px(16, paint.layout.dpi);
+        time.right -= scale_px(4, paint.layout.dpi);
+        draw_label_right(hdc, time, paint.clock);
         SelectObject(hdc, caption.into());
         SetTextColor(hdc, COLORREF(paint.theme.subtle));
         let mut date = clock;
-        date.top = time.bottom - scale_px(2, paint.layout.dpi);
-        draw_label(hdc, date, paint.date, true);
+        date.top = time.bottom;
+        date.bottom = stack_top + stack;
+        date.right -= scale_px(4, paint.layout.dpi);
+        draw_label_right(hdc, date, paint.date);
         SelectObject(hdc, font.into());
         SetTextColor(hdc, COLORREF(paint.theme.foreground));
         hits.push((clock, HitTarget::Clock));
@@ -197,12 +208,14 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
         SetBkMode(hdc, TRANSPARENT);
 
         let searching = !paint.query.trim().is_empty();
-        let (pinned_count, list_count) = split_start_browse(paint.visible.len(), searching);
+        let (pinned_count, recommended_count, list_count) =
+            split_start_browse(paint.visible.len(), searching);
         let scene = start_scene(
             rect.right - rect.left,
             rect.bottom - rect.top,
             paint.dpi,
             pinned_count,
+            recommended_count,
             list_count,
             paint.power_open,
         );
@@ -219,7 +232,6 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
             FW_SEMIBOLD.0 as i32,
             "Segoe UI Variable Text",
         );
-        let icon_font = ui_font(paint.dpi, 16, FW_NORMAL.0 as i32, "Segoe MDL2 Assets");
         let old = SelectObject(hdc, body.into());
 
         let search = to_win(scene.search);
@@ -227,10 +239,12 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
         if paint.focus == StartFocus::Search {
             stroke_round_rect(hdc, &search, paint.theme.accent, paint.dpi, 4);
         }
-        SetTextColor(hdc, COLORREF(paint.theme.subtle));
-        SelectObject(hdc, icon_font.into());
-        draw_label(hdc, to_win(scene.search_icon), "\u{E721}", true);
-        SelectObject(hdc, body.into());
+        draw_search_glyph(
+            hdc,
+            to_win(scene.search_icon),
+            paint.theme.subtle,
+            paint.dpi,
+        );
         hits.push((search, HitTarget::Search));
 
         if !searching && !scene.pinned.is_empty() {
@@ -256,9 +270,24 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
                 );
                 paint_item_icon(hdc, paint, item, tile, paint.dpi, true);
                 let mut label = tile;
-                label.top = tile.bottom - scale_px(28, paint.dpi);
+                label.top = tile.top
+                    + scale_px(8, paint.dpi)
+                    + scale_px(START_TILE_ICON, paint.dpi)
+                    + scale_px(8, paint.dpi);
                 draw_label(hdc, label, &item.name, true);
                 hits.push((tile, target));
+            }
+        }
+
+        if !scene.recommended.is_empty() {
+            SelectObject(hdc, caption.into());
+            SetTextColor(hdc, COLORREF(paint.theme.subtle));
+            draw_label(hdc, to_win(scene.recommended_label), "推薦", false);
+            SelectObject(hdc, body.into());
+            SetTextColor(hdc, COLORREF(paint.theme.foreground));
+            for (rec_index, slot) in scene.recommended.iter().enumerate() {
+                let visible_index = pinned_count + rec_index;
+                paint_start_row(hdc, paint, &mut hits, *slot, visible_index, paint.dpi);
             }
         }
 
@@ -278,37 +307,22 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
             SelectObject(hdc, body.into());
             SetTextColor(hdc, COLORREF(paint.theme.foreground));
             for (list_index, slot) in scene.items.iter().enumerate() {
-                let visible_index = pinned_count + list_index;
-                let Some(item_index) = paint.visible.get(visible_index) else {
-                    continue;
-                };
-                let Some(item) = paint.items.get(*item_index) else {
-                    continue;
-                };
-                let row = to_win(*slot);
-                let target = HitTarget::StartItem(*item_index);
-                fill_round(
-                    hdc,
-                    &row,
-                    row_fill(paint, StartFocus::Item(visible_index), &target),
-                    paint.dpi,
-                );
-                paint_item_icon(hdc, paint, item, row, paint.dpi, false);
-                let mut label = row;
-                label.left += scale_px(44, paint.dpi);
-                draw_label(hdc, label, &item.name, false);
-                hits.push((row, target));
+                let visible_index = pinned_count + scene.recommended.len() + list_index;
+                paint_start_row(hdc, paint, &mut hits, *slot, visible_index, paint.dpi);
             }
         }
 
         fill(hdc, &to_win(scene.footer), paint.theme.muted);
         let user = to_win(scene.user);
-        fill_round(
-            hdc,
-            &user,
-            row_fill(paint, StartFocus::User, &HitTarget::User),
-            paint.dpi,
-        );
+        let user_fill = if paint.pressed.as_ref() == Some(&HitTarget::User) {
+            paint.theme.pressed
+        } else if paint.focus == StartFocus::User || paint.hover.as_ref() == Some(&HitTarget::User)
+        {
+            paint.theme.hover
+        } else {
+            paint.theme.muted
+        };
+        fill_round(hdc, &user, user_fill, paint.dpi);
         let avatar = RECT {
             left: user.left + scale_px(4, paint.dpi),
             top: user.top + scale_px(4, paint.dpi),
@@ -326,15 +340,18 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
         hits.push((user, HitTarget::User));
 
         let power = to_win(scene.power);
-        fill_round(
-            hdc,
-            &power,
-            row_fill(paint, StartFocus::Power, &HitTarget::Power),
-            paint.dpi,
-        );
-        SelectObject(hdc, icon_font.into());
-        draw_label(hdc, power, "\u{E7E8}", true);
-        SelectObject(hdc, body.into());
+        let power_fill = if paint.pressed.as_ref() == Some(&HitTarget::Power) {
+            paint.theme.pressed
+        } else if paint.focus == StartFocus::Power
+            || paint.hover.as_ref() == Some(&HitTarget::Power)
+            || paint.power_open
+        {
+            paint.theme.hover
+        } else {
+            paint.theme.muted
+        };
+        fill_round(hdc, &power, power_fill, paint.dpi);
+        draw_power_glyph(hdc, power, paint.theme.foreground, paint.dpi);
         hits.push((power, HitTarget::Power));
 
         if paint.power_open {
@@ -375,10 +392,41 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
         SelectObject(hdc, old);
         let _ = DeleteObject(body.into());
         let _ = DeleteObject(caption.into());
-        let _ = DeleteObject(icon_font.into());
         let _ = EndPaint(hwnd, &ps);
     }
     hits
+}
+
+fn paint_start_row(
+    hdc: HDC,
+    paint: &StartPaint<'_>,
+    hits: &mut Vec<(RECT, HitTarget)>,
+    slot: Rect,
+    visible_index: usize,
+    dpi: u32,
+) {
+    let Some(item_index) = paint.visible.get(visible_index) else {
+        return;
+    };
+    let Some(item) = paint.items.get(*item_index) else {
+        return;
+    };
+    let row = to_win(slot);
+    let target = HitTarget::StartItem(*item_index);
+    fill_round(
+        hdc,
+        &row,
+        row_fill(paint, StartFocus::Item(visible_index), &target),
+        dpi,
+    );
+    paint_item_icon(hdc, paint, item, row, dpi, false);
+    let mut label = row;
+    label.left += scale_px(44, dpi);
+    unsafe {
+        SetTextColor(hdc, COLORREF(paint.theme.foreground));
+    }
+    draw_label(hdc, label, &item.name, false);
+    hits.push((row, target));
 }
 
 fn row_fill(paint: &StartPaint<'_>, focus: StartFocus, target: &HitTarget) -> u32 {
@@ -399,14 +447,14 @@ fn paint_item_icon(
     dpi: u32,
     tile: bool,
 ) {
-    let size = scale_px(if tile { 32 } else { 24 }, dpi);
+    let size = scale_px(if tile { START_TILE_ICON } else { 24 }, dpi);
     let left = if tile {
         slot.left + (slot.right - slot.left - size) / 2
     } else {
         slot.left + scale_px(12, dpi)
     };
     let top = if tile {
-        slot.top + scale_px(12, dpi)
+        slot.top + scale_px(8, dpi)
     } else {
         slot.top + (slot.bottom - slot.top - size) / 2
     };
@@ -499,6 +547,77 @@ fn to_win(rect: Rect) -> RECT {
     }
 }
 
+fn draw_search_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
+    let stroke = scale_px(1, dpi).max(1);
+    let cx = (rect.left + rect.right) / 2 - scale_px(1, dpi);
+    let cy = (rect.top + rect.bottom) / 2 - scale_px(1, dpi);
+    let radius = scale_px(6, dpi);
+    unsafe {
+        let brush = GetStockObject(NULL_BRUSH);
+        let pen = CreatePen(PS_SOLID, stroke, COLORREF(color));
+        let old_brush = SelectObject(hdc, brush);
+        let old_pen = SelectObject(hdc, pen.into());
+        let _ = Ellipse(
+            hdc,
+            cx - radius,
+            cy - radius,
+            cx + radius + 1,
+            cy + radius + 1,
+        );
+        let _ = MoveToEx(hdc, cx + radius - stroke, cy + radius - stroke, None);
+        let _ = LineTo(
+            hdc,
+            cx + radius + scale_px(4, dpi),
+            cy + radius + scale_px(4, dpi),
+        );
+        SelectObject(hdc, old_brush);
+        SelectObject(hdc, old_pen);
+        let _ = DeleteObject(pen.into());
+    }
+}
+
+fn draw_power_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
+    let stroke = scale_px(1, dpi).max(1);
+    let cx = (rect.left + rect.right) / 2;
+    let cy = (rect.top + rect.bottom) / 2 + scale_px(1, dpi);
+    let radius = scale_px(7, dpi);
+    unsafe {
+        let brush = GetStockObject(NULL_BRUSH);
+        let pen = CreatePen(PS_SOLID, stroke, COLORREF(color));
+        let old_brush = SelectObject(hdc, brush);
+        let old_pen = SelectObject(hdc, pen.into());
+        let _ = Arc(
+            hdc,
+            cx - radius,
+            cy - radius,
+            cx + radius + 1,
+            cy + radius + 1,
+            cx + radius,
+            cy - radius / 2,
+            cx - radius,
+            cy - radius / 2,
+        );
+        let _ = MoveToEx(hdc, cx, cy - radius - scale_px(1, dpi), None);
+        let _ = LineTo(hdc, cx, cy - scale_px(1, dpi));
+        SelectObject(hdc, old_brush);
+        SelectObject(hdc, old_pen);
+        let _ = DeleteObject(pen.into());
+    }
+}
+
+fn hairline_color(theme: Theme) -> u32 {
+    mix(theme.background, theme.subtle, 48)
+}
+
+fn mix(base: u32, over: u32, alpha: u32) -> u32 {
+    let blend = |shift: u32| {
+        let b = (base >> shift) & 255;
+        let o = (over >> shift) & 255;
+        ((b * (255 - alpha) + o * alpha) / 255) & 255
+    };
+    blend(0) | (blend(8) << 8) | (blend(16) << 16)
+}
+
 fn fill(hdc: HDC, rect: &RECT, color: u32) {
     unsafe {
         let brush = CreateSolidBrush(COLORREF(color));
@@ -565,6 +684,18 @@ fn draw_label(hdc: HDC, mut rect: RECT, text: &str, center: bool) {
     };
     unsafe {
         DrawTextW(hdc, &mut wide, &mut rect, format);
+    }
+}
+
+fn draw_label_right(hdc: HDC, mut rect: RECT, text: &str) {
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    unsafe {
+        DrawTextW(
+            hdc,
+            &mut wide,
+            &mut rect,
+            windows::Win32::Graphics::Gdi::DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
     }
 }
 

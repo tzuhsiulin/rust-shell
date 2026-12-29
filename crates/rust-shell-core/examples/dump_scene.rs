@@ -6,8 +6,19 @@ fn main() {
     let dpi: u32 = args.next().and_then(|v| v.parse().ok()).unwrap_or(96);
     let windows: usize = args.next().and_then(|v| v.parse().ok()).unwrap_or(3);
     let dark = args.next().as_deref() == Some("dark");
+    let titles_owned = [
+        "記事本",
+        "設定",
+        "檔案總管",
+        "終端機",
+        "相片",
+        "時鐘",
+        "郵件",
+        "行事曆",
+    ];
+    let titles: Vec<&str> = titles_owned.iter().copied().take(windows).collect();
     let layout = TaskbarLayout::for_dpi(dpi);
-    let scene = taskbar_scene(width, layout.height, dpi, windows);
+    let scene = taskbar_scene(width, layout.height, dpi, &titles);
     let palette = Palette::current(dark);
     println!("{{");
     println!("  \"width\": {width},");
@@ -19,6 +30,7 @@ fn main() {
     println!("  \"accent\": {},", palette.accent);
     println!("  \"muted\": {},", palette.muted);
     println!("  \"hover\": {},", palette.hover);
+    println!("  \"subtle\": {},", palette.subtle);
     print_rect("start", scene.start);
     print_rect("clock", scene.clock);
     println!("  \"windows\": [");

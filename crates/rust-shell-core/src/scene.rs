@@ -2,8 +2,8 @@
 
 use crate::layout::{scale_px, TaskbarLayout};
 use crate::tokens::{
-    ACTIVE_PIP_HEIGHT, ACTIVE_PIP_WIDTH, TASKBAR_CLOCK_WIDTH, TASKBAR_START_WIDTH,
-    TASKBAR_WINDOW_WIDTH,
+    ACTIVE_PIP_HEIGHT, ACTIVE_PIP_WIDTH, TASKBAR_CLOCK_WIDTH, TASKBAR_ICON, TASKBAR_START_WIDTH,
+    TASKBAR_WINDOW_MAX, TASKBAR_WINDOW_MIN,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +32,16 @@ pub struct TaskbarScene {
     pub overflow: usize,
 }
 
-pub fn taskbar_scene(width: i32, height: i32, dpi: u32, window_count: usize) -> TaskbarScene {
+pub fn taskbar_button_width(title: &str, dpi: u32) -> i32 {
+    let mut width = 8 + TASKBAR_ICON + 8;
+    for ch in title.chars() {
+        width += if ch.is_ascii() { 8 } else { 14 };
+    }
+    width += 8;
+    scale_px(width.clamp(TASKBAR_WINDOW_MIN, TASKBAR_WINDOW_MAX), dpi)
+}
+
+pub fn taskbar_scene(width: i32, height: i32, dpi: u32, titles: &[&str]) -> TaskbarScene {
     let layout = TaskbarLayout::for_dpi(dpi);
     let y = (height - layout.button) / 2;
     let start = Rect {
@@ -49,8 +58,8 @@ pub fn taskbar_scene(width: i32, height: i32, dpi: u32, window_count: usize) -> 
     };
     let mut windows = Vec::new();
     let mut x = start.right + layout.gap;
-    let button_w = scale_px(TASKBAR_WINDOW_WIDTH, dpi);
-    for _ in 0..window_count {
+    for title in titles {
+        let button_w = taskbar_button_width(title, dpi);
         if x + button_w + layout.gap > clock.left {
             break;
         }
@@ -64,7 +73,7 @@ pub fn taskbar_scene(width: i32, height: i32, dpi: u32, window_count: usize) -> 
     }
     TaskbarScene {
         start,
-        overflow: window_count.saturating_sub(windows.len()),
+        overflow: titles.len().saturating_sub(windows.len()),
         windows,
         clock,
     }
@@ -77,6 +86,8 @@ pub struct StartScene {
     pub search_icon: Rect,
     pub pinned_label: Rect,
     pub pinned: Vec<Rect>,
+    pub recommended_label: Rect,
+    pub recommended: Vec<Rect>,
     pub list_label: Rect,
     pub items: Vec<Rect>,
     pub footer: Rect,
@@ -89,16 +100,46 @@ pub struct StartScene {
     pub explorer: Rect,
 }
 
+pub fn start_popup_height(
+    dpi: u32,
+    pinned_count: usize,
+    recommended_count: usize,
+    list_count: usize,
+) -> i32 {
+    let scene = start_scene(
+        scale_px(crate::tokens::START_WIDTH, dpi),
+        scale_px(crate::tokens::START_HEIGHT, dpi),
+        dpi,
+        pinned_count,
+        recommended_count,
+        list_count,
+        false,
+    );
+    let content_bottom = scene
+        .items
+        .last()
+        .or(scene.recommended.last())
+        .or(scene.pinned.last())
+        .map(|rect| rect.bottom)
+        .unwrap_or(scene.search.bottom);
+    let needed = content_bottom + scale_px(16, dpi) + scale_px(crate::tokens::START_FOOTER, dpi);
+    needed
+        .min(scale_px(crate::tokens::START_HEIGHT, dpi))
+        .max(scale_px(192, dpi))
+}
+
 pub fn start_scene(
     width: i32,
     height: i32,
     dpi: u32,
     pinned_count: usize,
+    recommended_count: usize,
     list_count: usize,
     power_open: bool,
 ) -> StartScene {
     use crate::tokens::{
-        START_FOOTER, START_LIST_ROW, START_PINNED_COLS, START_TILE, TYPE_CAPTION,
+        START_FOOTER, START_FOOTER_HIT, START_LIST_ROW, START_PINNED_COLS, START_TILE,
+        START_TILE_HEIGHT, TYPE_CAPTION,
     };
     let pad = scale_px(16, dpi);
     let gap = scale_px(8, dpi);
@@ -120,17 +161,19 @@ pub fn start_scene(
         right: width,
         bottom: height,
     };
+    let hit = scale_px(START_FOOTER_HIT, dpi);
+    let hit_top = footer.top + (footer.height() - hit) / 2;
     let user = Rect {
         left: pad,
-        top: footer.top + scale_px(8, dpi),
+        top: hit_top,
         right: width / 2,
-        bottom: footer.bottom - scale_px(8, dpi),
+        bottom: hit_top + hit,
     };
     let power = Rect {
-        left: width - pad - scale_px(40, dpi),
-        top: footer.top + scale_px(8, dpi),
+        left: width - pad - hit,
+        top: hit_top,
         right: width - pad,
-        bottom: footer.bottom - scale_px(8, dpi),
+        bottom: hit_top + hit,
     };
     let menu_row = scale_px(36, dpi);
     let menu_h = menu_row * 4 + scale_px(8, dpi);
@@ -165,7 +208,8 @@ pub fn start_scene(
     if pinned_count > 0 {
         y = pinned_label.bottom + scale_px(8, dpi);
     }
-    let tile = scale_px(START_TILE, dpi);
+    let tile_w = scale_px(START_TILE, dpi);
+    let tile_h = scale_px(START_TILE_HEIGHT, dpi);
     let cols = START_PINNED_COLS;
     let grid_w = width - pad * 2;
     let cell_w = grid_w / cols;
@@ -173,23 +217,55 @@ pub fn start_scene(
     for index in 0..pinned_count {
         let col = (index as i32) % cols;
         let row = (index as i32) / cols;
-        let left = pad + col * cell_w + (cell_w - tile) / 2;
-        let top = y + row * (tile + gap);
-        if top + tile > footer.top - gap {
+        let left = pad + col * cell_w + (cell_w - tile_w) / 2;
+        let top = y + row * (tile_h + gap);
+        if top + tile_h > footer.top - gap {
             break;
         }
         pinned.push(Rect {
             left,
             top,
-            right: left + tile,
-            bottom: top + tile,
+            right: left + tile_w,
+            bottom: top + tile_h,
         });
     }
     if !pinned.is_empty() {
         let rows = ((pinned.len() as i32) + cols - 1) / cols;
-        y += rows * (tile + gap) + scale_px(8, dpi);
+        y += rows * tile_h + (rows - 1).max(0) * gap + scale_px(16, dpi);
     } else if pinned_count == 0 {
         y = search.bottom + scale_px(12, dpi);
+    }
+    let recommended_label = Rect {
+        left: pad,
+        top: y,
+        right: width - pad,
+        bottom: y + scale_px(TYPE_CAPTION + 8, dpi),
+    };
+    if recommended_count > 0 {
+        y = recommended_label.bottom + scale_px(4, dpi);
+    }
+    let row_h = scale_px(START_LIST_ROW, dpi);
+    let rec_cols = 2;
+    let rec_w = (width - pad * 2 - gap) / rec_cols;
+    let mut recommended = Vec::new();
+    for index in 0..recommended_count {
+        let col = (index as i32) % rec_cols;
+        let row = (index as i32) / rec_cols;
+        let top = y + row * row_h;
+        if top + row_h > footer.top - gap {
+            break;
+        }
+        let left = pad + col * (rec_w + gap);
+        recommended.push(Rect {
+            left,
+            top,
+            right: left + rec_w,
+            bottom: top + row_h,
+        });
+    }
+    if !recommended.is_empty() {
+        let rows = ((recommended.len() as i32) + rec_cols - 1) / rec_cols;
+        y += rows * row_h + scale_px(12, dpi);
     }
     let list_label = Rect {
         left: pad,
@@ -200,25 +276,39 @@ pub fn start_scene(
     if list_count > 0 {
         y = list_label.bottom + scale_px(4, dpi);
     }
-    let row_h = scale_px(START_LIST_ROW, dpi);
+    let list_cols = if pinned_count == 0 && recommended_count == 0 {
+        1
+    } else {
+        2
+    };
+    let list_w = if list_cols == 1 {
+        width - pad * 2
+    } else {
+        (width - pad * 2 - gap) / 2
+    };
     let mut items = Vec::new();
-    for _ in 0..list_count {
-        if y + row_h > footer.top - gap {
+    for index in 0..list_count {
+        let col = (index as i32) % list_cols;
+        let row = (index as i32) / list_cols;
+        let top = y + row * row_h;
+        if top + row_h > footer.top - gap {
             break;
         }
+        let left = pad + col * (list_w + gap);
         items.push(Rect {
-            left: pad,
-            top: y,
-            right: width - pad,
-            bottom: y + row_h,
+            left,
+            top,
+            right: left + list_w,
+            bottom: top + row_h,
         });
-        y += row_h;
     }
     StartScene {
         search,
         search_icon,
         pinned_label,
         pinned,
+        recommended_label,
+        recommended,
         list_label,
         items,
         footer,
@@ -235,7 +325,9 @@ pub fn start_scene(
 pub fn active_pip(button: Rect, dpi: u32) -> Rect {
     let width = scale_px(ACTIVE_PIP_WIDTH, dpi);
     let height = scale_px(ACTIVE_PIP_HEIGHT, dpi).max(2);
-    let left = button.left + (button.width() - width) / 2;
+    let icon = scale_px(TASKBAR_ICON, dpi);
+    let icon_center = button.left + scale_px(8, dpi) + icon / 2;
+    let left = icon_center - width / 2;
     Rect {
         left,
         top: button.bottom - height - scale_px(3, dpi),
@@ -250,23 +342,35 @@ mod tests {
 
     #[test]
     fn start_and_clock_sit_on_the_padding_grid() {
-        let scene = taskbar_scene(1920, 48, 96, 2);
+        let scene = taskbar_scene(1920, 48, 96, &["記事本", "設定"]);
         assert_eq!(scene.start.left, 12);
         assert_eq!(scene.clock.right, 1920 - 12);
         assert_eq!(scene.windows.len(), 2);
         assert!(scene.windows[0].left >= scene.start.right + 8);
         assert!(scene.windows[1].right + 8 <= scene.clock.left);
+        assert_eq!(scene.windows[1].left - scene.windows[0].right, 8);
+        assert!(scene.windows[0].width() < scene.windows[1].width() + 40);
+        assert_ne!(scene.windows[0].width(), 128);
     }
 
     #[test]
     fn extra_windows_become_overflow() {
-        let scene = taskbar_scene(400, 48, 96, 8);
+        let titles = ["A", "B", "C", "D", "E", "F", "G", "H"];
+        let scene = taskbar_scene(400, 48, 96, &titles);
         assert!(scene.windows.len() < 8);
         assert_eq!(scene.overflow, 8 - scene.windows.len());
     }
 
     #[test]
-    fn active_pip_is_centered_under_the_button() {
+    fn short_titles_keep_a_consistent_gap() {
+        let scene = taskbar_scene(1280, 48, 96, &["記事本", "設定", "檔案總管"]);
+        assert_eq!(scene.windows[1].left - scene.windows[0].right, 8);
+        assert_eq!(scene.windows[2].left - scene.windows[1].right, 8);
+        assert!(scene.windows[1].width() < scene.windows[2].width());
+    }
+
+    #[test]
+    fn active_pip_is_centered_under_the_icon() {
         let button = Rect {
             left: 100,
             top: 4,
@@ -275,20 +379,30 @@ mod tests {
         };
         let pip = active_pip(button, 96);
         assert_eq!(pip.width(), 16);
-        assert_eq!(pip.left + pip.right, button.left + button.right);
+        let icon_center = button.left + 8 + 10;
+        assert_eq!(pip.left + pip.right, icon_center * 2);
     }
 
     #[test]
     fn start_search_sits_above_the_list_and_power_row() {
-        let scene = start_scene(480, 640, 96, 8, 4, false);
+        let scene = start_scene(480, 640, 96, 8, 4, 2, false);
         assert_eq!(scene.search.top, 16);
         assert_eq!(scene.pinned.len(), 8);
-        assert_eq!(scene.items.len(), 4);
+        assert_eq!(scene.recommended.len(), 4);
+        assert_eq!(scene.recommended[0].top, scene.recommended[1].top);
+        assert!(scene.recommended[1].left > scene.recommended[0].right);
+        assert_eq!(scene.items.len(), 2);
+        assert_eq!(scene.items[0].top, scene.items[1].top);
+        assert!(scene.items[1].left > scene.items[0].right);
+        assert_eq!(scene.pinned[0].height(), 80);
         assert!(scene.pinned[0].top >= scene.search.bottom + 16);
-        assert!(scene.items[0].top > scene.pinned.last().unwrap().bottom);
+        assert!(scene.recommended[0].top > scene.pinned.last().unwrap().bottom);
+        assert!(scene.items[0].top > scene.recommended.last().unwrap().bottom);
         assert!(scene.footer.top > scene.items.last().unwrap().bottom);
+        assert_eq!(scene.power.height(), 40);
+        assert_eq!(scene.user.height(), 40);
         assert_eq!(scene.power_menu.height(), 0);
-        let open = start_scene(480, 640, 96, 8, 4, true);
+        let open = start_scene(480, 640, 96, 8, 4, 2, true);
         assert!(open.power_menu.height() > 0);
         assert!(open.log_off.top >= open.power_menu.top);
         assert!(open.explorer.bottom <= open.power_menu.bottom);
@@ -296,9 +410,23 @@ mod tests {
 
     #[test]
     fn search_results_skip_the_pinned_grid() {
-        let scene = start_scene(480, 640, 96, 0, 5, false);
+        let scene = start_scene(480, 640, 96, 0, 0, 5, false);
         assert!(scene.pinned.is_empty());
+        assert!(scene.recommended.is_empty());
         assert_eq!(scene.items.len(), 5);
         assert!(scene.items[0].top >= scene.search.bottom + 12);
+    }
+
+    #[test]
+    fn short_browse_lists_shrink_the_panel() {
+        let tall = start_popup_height(96, 12, 4, 8);
+        let short = start_popup_height(96, 8, 0, 0);
+        assert!(tall <= 640);
+        assert!(tall > short);
+        assert!(short < 640);
+        assert!(short >= 192);
+        let scene = start_scene(480, short, 96, 8, 0, 0, false);
+        let gap = scene.footer.top - scene.pinned.last().unwrap().bottom;
+        assert!(gap <= 24);
     }
 }
