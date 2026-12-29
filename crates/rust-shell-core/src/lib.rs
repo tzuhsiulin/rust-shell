@@ -23,7 +23,7 @@ pub mod window_filter;
 pub use all_apps::{
     all_apps_group, all_apps_groups, all_apps_rows, jump_key_enabled, jump_keys,
     next_enabled_jump_key, sort_all_apps_indices, AllAppsGroup, AllAppsRow, JUMP_EMPTY_ALPHA,
-    JUMP_LATIN_BLOCK, JUMP_LATIN_COUNT, ZHUYIN_JUMP,
+    JUMP_ENABLED_ALPHA, JUMP_LATIN_BLOCK, JUMP_LATIN_COUNT, ZHUYIN_JUMP,
 };
 pub use clock::{format_taskbar_date, format_taskbar_time};
 pub use crash::{CrashDecision, CrashPolicy, CrashTracker};
@@ -48,8 +48,9 @@ pub use start_menu::{
 };
 pub use tokens::contrast_ratio;
 pub use tokens::{
-    Palette, RADIUS_CONTROL, RADIUS_OVERLAY, START_GLYPH_STROKE, START_HEIGHT, START_TILE_HEIGHT,
-    START_TILE_ICON, START_WIDTH, TYPE_BODY, TYPE_CAPTION, TYPE_SUBTITLE,
+    Palette, JUMP_KEY_HEIGHT, RADIUS_CONTROL, RADIUS_OVERLAY, START_GLYPH_STROKE, START_HEIGHT,
+    START_TILE_HEIGHT, START_TILE_ICON, START_WIDTH, TYPE_BODY, TYPE_CAPTION, TYPE_JUMP,
+    TYPE_SUBTITLE,
 };
 pub use tray_notify::{
     parse_tray_copydata, TrayNotify, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,

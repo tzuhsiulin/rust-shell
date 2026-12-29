@@ -9,6 +9,14 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 FONT = "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"
+JUMP_FONT = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+JUMP_BOLD = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
+JUMP_FONT_FALLBACK = "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf"
+JUMP_TTC_INDEX = 3
+LATIN_FONT = "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"
+LATIN_BOLD = "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"
+JUMP_SIZE = 24
+JUMP_KEY_HEIGHT = 40
 APPS = [
     "記事本",
     "設定",
@@ -64,6 +72,117 @@ def draw_app_icon(draw: ImageDraw.ImageDraw, box: list[int], name: str) -> None:
     cy = (top + bottom) / 2
     mark = max(4, (right - left) // 4)
     draw.rounded_rectangle([cx - mark, cy - mark, cx + mark, cy + mark], radius=2, fill=(255, 255, 255))
+
+
+def jump_font(size: int, bold: bool = False, latin: bool = False):
+    if latin:
+        path = LATIN_BOLD if bold else LATIN_FONT
+        if Path(path).exists():
+            return ImageFont.truetype(path, size)
+        return font(size)
+    path = JUMP_BOLD if bold else JUMP_FONT
+    if Path(path).exists():
+        return ImageFont.truetype(path, size, index=JUMP_TTC_INDEX)
+    if Path(JUMP_FONT_FALLBACK).exists():
+        return ImageFont.truetype(JUMP_FONT_FALLBACK, size)
+    return font(size)
+
+
+def glyph_image(face, ch: str) -> Image.Image:
+    image = Image.new("L", (48, 48), 0)
+    ImageDraw.Draw(image).text((24, 24), ch, fill=255, font=face, anchor="mm")
+    return image
+
+
+def glyph_signature(face, ch: str) -> bytes:
+    return glyph_image(face, ch).tobytes()
+
+
+def inner_ink(image: Image.Image) -> int:
+    pixels = image.load()
+    xs = []
+    ys = []
+    for y in range(image.height):
+        for x in range(image.width):
+            if pixels[x, y] > 32:
+                xs.append(x)
+                ys.append(y)
+    if not xs:
+        return 0
+    inset = 2
+    ink = 0
+    for y in range(min(ys) + inset, max(ys) - inset + 1):
+        for x in range(min(xs) + inset, max(xs) - inset + 1):
+            if pixels[x, y] > 32:
+                ink += 1
+    return ink
+
+
+def assert_bopomofo_glyphs(face) -> None:
+    tofu = glyph_signature(face, "\uFFFF")
+    missing = [ch for ch in ZHUYIN_JUMP if glyph_signature(face, ch) == tofu]
+    if missing:
+        raise SystemExit(f"jump font missing Bopomofo glyphs: {''.join(missing)}")
+    ri = glyph_image(face, "ㄖ")
+    if ri.tobytes() == tofu:
+        raise SystemExit("jump font rendered U+3116 as tofu")
+    hollow = glyph_image(face, "口")
+    if ri.tobytes() == hollow.tobytes():
+        raise SystemExit("jump font rendered U+3116 as a hollow square")
+    if inner_ink(ri) <= inner_ink(hollow):
+        raise SystemExit("U+3116 is missing the inner stroke that separates it from a hollow square")
+    assert_ri_readable_at_key_size(face)
+
+
+def blend_rgb(
+    base: tuple[int, int, int], over: tuple[int, int, int], alpha: int
+) -> tuple[int, int, int]:
+    return tuple((b * (255 - alpha) + o * alpha) // 255 for b, o in zip(base, over))
+
+
+def painted_ri_key(face, dark: bool, empty: bool) -> Image.Image:
+    muted = (45, 45, 45) if dark else (229, 229, 229)
+    fg = (243, 243, 243) if dark else (26, 26, 26)
+    color = blend_rgb(muted, fg, 97 if empty else 230)
+    image = Image.new("RGB", (56, JUMP_KEY_HEIGHT), muted)
+    ImageDraw.Draw(image).text(
+        (28, JUMP_KEY_HEIGHT / 2), "ㄖ", fill=color, font=face, anchor="mm"
+    )
+    return image
+
+
+def key_inner_ink(image: Image.Image, dark: bool) -> int:
+    gray = image.convert("L")
+    pixels = gray.load()
+    bg = 45 if dark else 229
+    xs = []
+    ys = []
+    for y in range(gray.height):
+        for x in range(gray.width):
+            if abs(pixels[x, y] - bg) > 18:
+                xs.append(x)
+                ys.append(y)
+    if not xs:
+        return 0
+    inset = 3
+    ink = 0
+    for y in range(min(ys) + inset, max(ys) - inset + 1):
+        for x in range(min(xs) + inset, max(xs) - inset + 1):
+            if abs(pixels[x, y] - bg) > 18:
+                ink += 1
+    return ink
+
+
+def assert_ri_readable_at_key_size(face) -> None:
+    for dark in (False, True):
+        for empty in (False, True):
+            key = painted_ri_key(face, dark, empty)
+            if key_inner_ink(key, dark) < 4:
+                theme = "dark" if dark else "light"
+                weight = "empty" if empty else "enabled"
+                raise SystemExit(
+                    f"U+3116 inner stroke is not readable at jump-grid size on the {theme} {weight} key"
+                )
 
 
 def draw_search_glyph(draw: ImageDraw.ImageDraw, box: list[int], color: tuple[int, int, int]) -> None:
@@ -161,8 +280,12 @@ def render_panel(
     draw = ImageDraw.Draw(image)
     body = font(14)
     caption = font(12)
-    jump = font(16)
-    jump_strong = font(16)
+    jump = jump_font(JUMP_SIZE)
+    jump_strong = jump_font(JUMP_SIZE, bold=True)
+    jump_latin = jump_font(JUMP_SIZE, latin=True)
+    jump_latin_strong = jump_font(JUMP_SIZE, bold=True, latin=True)
+    assert_bopomofo_glyphs(jump)
+    assert_bopomofo_glyphs(jump_strong)
     searching = bool(query)
     search = [16, 16, 464, 56]
     draw.rounded_rectangle(search, radius=4, fill=muted, outline=accent if focus == "search" else muted, width=2)
@@ -219,7 +342,7 @@ def render_panel(
             present = {header for header, _ in grouped}
             zhuyin = list(ZHUYIN_JUMP)
             cols = 8
-            key_h = 32
+            key_h = JUMP_KEY_HEIGHT
             inset = 8
             cell_w = (464 - 16 - inset * 2) // cols
             latin_rows = (len(latin) + cols - 1) // cols
@@ -235,9 +358,8 @@ def render_panel(
             image = Image.alpha_composite(image, shadow)
             draw = ImageDraw.Draw(image)
             draw.rounded_rectangle(panel, radius=8, fill=muted, outline=stroke)
-            def blend(base: tuple[int, int, int], over: tuple[int, int, int], alpha: int) -> tuple[int, int, int]:
-                return tuple((b * (255 - alpha) + o * alpha) // 255 for b, o in zip(base, over))
-            empty = blend(muted, fg, 97)
+            empty = blend_rgb(muted, fg, 97)
+            enabled = blend_rgb(muted, fg, 230)
             def paint_keys(labels: list[str], origin_y: int) -> None:
                 for index, label in enumerate(labels):
                     col, row = index % cols, index // cols
@@ -246,16 +368,18 @@ def render_panel(
                     active = label in present
                     if active and focus == f"jump-{label}":
                         draw.rounded_rectangle([left + 2, top + 2, left + cell_w - 2, top + key_h - 2], radius=4, fill=hover)
-                    color = fg if active else empty
-                    face = jump_strong if active else jump
+                    color = enabled if active else empty
+                    latin = label.isascii()
+                    if latin:
+                        face = jump_latin_strong if active else jump_latin
+                    else:
+                        face = jump_strong if active else jump
                     draw.text(
                         (left + cell_w / 2, top + key_h / 2),
                         label,
                         fill=color,
                         font=face,
                         anchor="mm",
-                        stroke_width=1 if active else 0,
-                        stroke_fill=color,
                     )
             paint_keys(latin, y + inset)
             divider_y = y + inset + latin_rows * key_h + 4
@@ -326,6 +450,32 @@ def render_panel(
     ImageDraw.Draw(stroke_layer).rounded_rectangle([0, 0, width - 1, height - 1], radius=8, outline=(*stroke, 255))
     image = Image.alpha_composite(image, stroke_layer)
     return image
+
+
+def crop_ri_key(source: Path, dest: Path) -> None:
+    image = Image.open(source)
+    pad = 28
+    panel_y = 16 + 40 + 12 + 36
+    inset = 8
+    cols = 8
+    cell_w = (464 - 16 - inset * 2) // cols
+    latin_rows = 4
+    divider_y = panel_y + inset + latin_rows * JUMP_KEY_HEIGHT + 4
+    zhuyin_top = divider_y + 5
+    index = ZHUYIN_JUMP.index("ㄖ")
+    col, row = index % cols, index // cols
+    left = 16 + inset + col * cell_w
+    top = zhuyin_top + row * JUMP_KEY_HEIGHT
+    crop = image.crop(
+        (
+            pad + left,
+            pad + top,
+            pad + left + cell_w,
+            pad + top + JUMP_KEY_HEIGHT,
+        )
+    )
+    crop.save(dest)
+    print(dest)
 
 
 def compose_preview(panel: Image.Image, dark: bool) -> Image.Image:
@@ -441,6 +591,8 @@ def main() -> int:
             scrollbar=scrollbar,
         )
         print(out / name)
+        if jump_open:
+            crop_ri_key(out / name, out / name.replace(".png", "-ri-key.png"))
     render_compare(out / "start-vs-win11-light.png", False)
     render_compare(out / "start-vs-win11-dark.png", True)
     print(out / "start-vs-win11-light.png")

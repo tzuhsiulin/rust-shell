@@ -18,6 +18,7 @@ pub const RADIUS_OVERLAY: i32 = 8;
 pub const TYPE_CAPTION: i32 = 12;
 pub const TYPE_BODY: i32 = 14;
 pub const TYPE_BODY_STRONG: i32 = 14;
+pub const TYPE_JUMP: i32 = 24;
 pub const TYPE_SUBTITLE: i32 = 20;
 
 /// Start popup metrics at 96 DPI.
@@ -33,6 +34,7 @@ pub const START_FOOTER: i32 = 56;
 pub const START_ICON: i32 = 24;
 pub const START_TILE_ICON: i32 = 40;
 pub const START_FOOTER_HIT: i32 = 40;
+pub const JUMP_KEY_HEIGHT: i32 = 40;
 
 /// Taskbar metrics at 96 DPI.
 pub const TASKBAR_HEIGHT: i32 = 48;
@@ -148,6 +150,8 @@ mod tests {
             START_LIST_ROW,
             START_FOOTER_HIT,
             START_FOOTER,
+            JUMP_KEY_HEIGHT,
+            TYPE_JUMP,
             TYPE_SUBTITLE,
         ] {
             assert_eq!(value % 4, 0);
@@ -165,5 +169,45 @@ mod tests {
         assert!(contrast_ratio(dark.subtle, dark.background) >= 4.5);
         assert!(contrast_ratio(light.foreground, light.background) >= 4.5);
         assert!(contrast_ratio(dark.foreground, dark.background) >= 4.5);
+    }
+
+    #[test]
+    fn jump_enabled_keys_keep_contrast_against_the_panel() {
+        let light = Palette::light();
+        let dark = Palette::dark();
+        let mix = |base: u32, over: u32, alpha: u32| {
+            let blend = |shift: u32| {
+                let b = (base >> shift) & 255;
+                let o = (over >> shift) & 255;
+                ((b * (255 - alpha) + o * alpha) / 255) & 255
+            };
+            blend(0) | (blend(8) << 8) | (blend(16) << 16)
+        };
+        let light_enabled = mix(
+            light.muted,
+            light.foreground,
+            crate::all_apps::JUMP_ENABLED_ALPHA,
+        );
+        let dark_enabled = mix(
+            dark.muted,
+            dark.foreground,
+            crate::all_apps::JUMP_ENABLED_ALPHA,
+        );
+        let light_empty = mix(
+            light.muted,
+            light.foreground,
+            crate::all_apps::JUMP_EMPTY_ALPHA,
+        );
+        let dark_empty = mix(
+            dark.muted,
+            dark.foreground,
+            crate::all_apps::JUMP_EMPTY_ALPHA,
+        );
+        assert!(contrast_ratio(light_enabled, light.muted) >= 4.5);
+        assert!(contrast_ratio(dark_enabled, dark.muted) >= 4.5);
+        assert_ne!(light_enabled, light_empty);
+        assert_ne!(dark_enabled, dark_empty);
+        assert!(contrast_ratio(light_enabled, light_empty) > 1.5);
+        assert!(contrast_ratio(dark_enabled, dark_empty) > 1.5);
     }
 }

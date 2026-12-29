@@ -4,6 +4,7 @@ use crate::window_list::TaskWindow;
 use rust_shell_core::{
     active_pip, scale_px, split_start_browse, start_scene, taskbar_scene, Rect, StartFocus,
     StartView, TaskbarLayout, START_GLYPH_STROKE, START_TILE_ICON, TYPE_BODY, TYPE_CAPTION,
+    TYPE_JUMP,
 };
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
@@ -11,8 +12,8 @@ use windows::Win32::Graphics::Gdi::{
     Arc, BeginPaint, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse,
     EndPaint, FillRect, GetStockObject, LineTo, MoveToEx, Polygon, RoundRect, SelectObject,
     SetBkMode, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DT_CENTER,
-    DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_NORMAL, FW_SEMIBOLD, HDC,
-    NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
+    DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_BOLD, FW_NORMAL,
+    FW_SEMIBOLD, HDC, NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DrawIconEx, GetClientRect, DI_NORMAL, HICON};
 
@@ -388,14 +389,20 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
             if paint.jump_open {
                 let jump_font = ui_font(
                     paint.dpi,
-                    TYPE_BODY,
+                    TYPE_JUMP,
                     FW_NORMAL.0 as i32,
                     "Microsoft JhengHei UI",
                 );
-                let jump_font_strong = ui_font(
+                let jump_latin_strong = ui_font(
                     paint.dpi,
-                    TYPE_BODY,
+                    TYPE_JUMP,
                     FW_SEMIBOLD.0 as i32,
+                    "Segoe UI Semibold",
+                );
+                let jump_zhuyin_strong = ui_font(
+                    paint.dpi,
+                    TYPE_JUMP,
+                    FW_BOLD.0 as i32,
                     "Microsoft JhengHei UI",
                 );
                 SelectObject(hdc, jump_font.into());
@@ -436,16 +443,29 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
                             paint.dpi,
                         );
                     }
+                    let latin_key = keys.get(index).is_some_and(|group| {
+                        matches!(
+                            group,
+                            rust_shell_core::AllAppsGroup::Latin(_)
+                                | rust_shell_core::AllAppsGroup::Other
+                        )
+                    });
                     SelectObject(
                         hdc,
-                        if present {
-                            jump_font_strong.into()
+                        if present && latin_key {
+                            jump_latin_strong.into()
+                        } else if present {
+                            jump_zhuyin_strong.into()
                         } else {
                             jump_font.into()
                         },
                     );
                     let color = if present {
-                        paint.theme.foreground
+                        mix(
+                            paint.theme.muted,
+                            paint.theme.foreground,
+                            rust_shell_core::JUMP_ENABLED_ALPHA,
+                        )
                     } else {
                         mix(
                             paint.theme.muted,
@@ -466,7 +486,8 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
                 }
                 SelectObject(hdc, body.into());
                 let _ = DeleteObject(jump_font.into());
-                let _ = DeleteObject(jump_font_strong.into());
+                let _ = DeleteObject(jump_latin_strong.into());
+                let _ = DeleteObject(jump_zhuyin_strong.into());
             } else {
                 let mut header_index = 0usize;
                 let mut item_index = 0usize;

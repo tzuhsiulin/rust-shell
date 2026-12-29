@@ -592,7 +592,7 @@ pub fn start_scene(width: i32, height: i32, dpi: u32, view: StartView) -> StartS
     };
     let jump_keys_list = crate::all_apps::jump_keys(&crate::all_apps::all_apps_groups(&rows));
     let jump_cols = 8;
-    let jump_key_h = scale_px(32, dpi);
+    let jump_key_h = scale_px(crate::tokens::JUMP_KEY_HEIGHT, dpi);
     let jump_inset = scale_px(8, dpi);
     let latin_rows = (crate::all_apps::JUMP_LATIN_BLOCK as i32 + jump_cols - 1) / jump_cols;
     let zhuyin_count = jump_keys_list
@@ -953,6 +953,7 @@ mod tests {
         assert_eq!(scene.items.len(), 4);
         assert!(scene.back.height() >= 32);
         assert!(!scene.jump_keys.is_empty());
+        assert_eq!(scene.jump_keys[0].height(), crate::tokens::JUMP_KEY_HEIGHT);
         assert!(scene.groups[0].top >= scene.back.bottom);
         assert!(scene.jump_panel.width() >= 480 - 32);
         assert_eq!(scene.jump_keys.len(), rust_shell_jump_key_count());

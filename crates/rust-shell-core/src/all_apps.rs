@@ -25,6 +25,7 @@ pub const ZHUYIN_JUMP: &[char] = &[
 pub const JUMP_LATIN_COUNT: usize = 26;
 pub const JUMP_LATIN_BLOCK: usize = JUMP_LATIN_COUNT + 1;
 pub const JUMP_EMPTY_ALPHA: u32 = 97;
+pub const JUMP_ENABLED_ALPHA: u32 = 230;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AllAppsGroup {
