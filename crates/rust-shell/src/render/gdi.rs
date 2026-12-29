@@ -36,6 +36,7 @@ pub enum HitTarget {
     TraySystemPill,
     GroupHeader(usize),
     JumpKey(usize),
+    Scrollbar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +59,7 @@ pub struct StartPaint<'a> {
     pub all_apps: bool,
     pub scroll: i32,
     pub jump_open: bool,
+    pub scrollbar_visible: bool,
     pub rows: &'a [rust_shell_core::AllAppsRow],
     pub user_name: &'a str,
     pub icon_for: &'a dyn Fn(&std::path::Path) -> Option<isize>,
@@ -359,20 +361,15 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
             {
                 paint.theme.hover
             } else {
-                paint.theme.background
+                paint.theme.muted
             };
-            if back_fill != paint.theme.background {
-                fill_round(hdc, &back, back_fill, paint.dpi);
-            }
+            fill_round(hdc, &back, back_fill, paint.dpi);
             draw_back_chevron(hdc, back, paint.theme.foreground, paint.dpi);
             let mut back_label = back;
             back_label.left += scale_px(20, paint.dpi);
             SetTextColor(hdc, COLORREF(paint.theme.foreground));
             draw_label(hdc, back_label, "返回", false);
             hits.push((back, HitTarget::Back));
-            SelectObject(hdc, caption.into());
-            SetTextColor(hdc, COLORREF(paint.theme.subtle));
-            draw_label(hdc, to_win(scene.list_label), "所有應用程式", false);
             SelectObject(hdc, body.into());
             SetTextColor(hdc, COLORREF(paint.theme.foreground));
             if paint.jump_open {
@@ -411,15 +408,19 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
                                 if slot.bottom >= scene.search.bottom
                                     && slot.top <= scene.footer.top
                                 {
+                                    let header = to_win(*slot);
+                                    if paint.hover == Some(HitTarget::GroupHeader(header_index))
+                                        || paint.pressed
+                                            == Some(HitTarget::GroupHeader(header_index))
+                                    {
+                                        fill_round(hdc, &header, paint.theme.hover, paint.dpi);
+                                    }
                                     SelectObject(hdc, caption.into());
                                     SetTextColor(hdc, COLORREF(paint.theme.subtle));
-                                    let mut label = to_win(*slot);
+                                    let mut label = header;
                                     label.left += scale_px(8, paint.dpi);
                                     draw_label(hdc, label, &group.label(), false);
-                                    hits.push((
-                                        to_win(*slot),
-                                        HitTarget::GroupHeader(header_index),
-                                    ));
+                                    hits.push((header, HitTarget::GroupHeader(header_index)));
                                 }
                             }
                             header_index += 1;
@@ -443,12 +444,29 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
                         }
                     }
                 }
+                let scrollbar_hover = paint.hover == Some(HitTarget::Scrollbar)
+                    || paint.pressed == Some(HitTarget::Scrollbar);
                 if scene.scrollbar_thumb.height() > 0 {
-                    fill(
-                        hdc,
-                        &to_win(scene.scrollbar_thumb),
-                        mix(paint.theme.background, paint.theme.subtle, 96),
-                    );
+                    hits.push((to_win(scene.scrollbar_track), HitTarget::Scrollbar));
+                    if paint.scrollbar_visible || scrollbar_hover {
+                        let mut thumb = to_win(scene.scrollbar_thumb);
+                        let width = scale_px(if scrollbar_hover { 6 } else { 2 }, paint.dpi).max(2);
+                        thumb.left = thumb.right - width;
+                        if scrollbar_hover {
+                            fill_round(
+                                hdc,
+                                &thumb,
+                                mix(paint.theme.background, paint.theme.subtle, 96),
+                                paint.dpi,
+                            );
+                        } else {
+                            fill(
+                                hdc,
+                                &thumb,
+                                mix(paint.theme.background, paint.theme.subtle, 96),
+                            );
+                        }
+                    }
                 }
             }
         }

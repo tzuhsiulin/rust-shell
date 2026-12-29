@@ -4,6 +4,7 @@
 //! the first character, which is the zh-TW All apps order.
 
 use crate::start_menu::sort_start_indices;
+use std::cmp::Ordering;
 
 const ZHUYIN_START: u32 = 0x4E00;
 const ZHUYIN_TABLE: &[u8] = include_bytes!("zhuyin.bin");
@@ -15,11 +16,39 @@ pub const ZHUYIN_GROUPS: &[char] = &[
     'ㄢ', 'ㄣ', 'ㄤ', 'ㄥ', 'ㄦ',
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AllAppsGroup {
     Other,
     Latin(char),
     Zhuyin(char),
+}
+
+impl AllAppsGroup {
+    fn sort_key(self) -> (u8, u8) {
+        match self {
+            Self::Latin(letter) => (0, letter as u8),
+            Self::Zhuyin(initial) => (
+                1,
+                ZHUYIN_GROUPS
+                    .iter()
+                    .position(|group| *group == initial)
+                    .unwrap_or(u8::MAX as usize) as u8,
+            ),
+            Self::Other => (2, 0),
+        }
+    }
+}
+
+impl PartialOrd for AllAppsGroup {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for AllAppsGroup {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.sort_key().cmp(&other.sort_key())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +155,36 @@ mod tests {
         assert_eq!(all_apps_group("檔案總管"), AllAppsGroup::Zhuyin('ㄉ'));
         assert_eq!(all_apps_group("郵件"), AllAppsGroup::Zhuyin('ㄧ'));
         assert_eq!(all_apps_group("123"), AllAppsGroup::Other);
+    }
+
+    #[test]
+    fn zhuyin_groups_follow_bopomofo_order() {
+        let names = [
+            "剪取工具",
+            "命令提示字元",
+            "記事本",
+            "字元對應表",
+            "Microsoft Store",
+        ];
+        let mut visible = vec![0, 1, 2, 3, 4];
+        sort_all_apps_indices(&names, &mut visible);
+        let rows = all_apps_rows(&names, &visible);
+        let groups = all_apps_groups(&rows);
+        assert_eq!(
+            groups,
+            vec![
+                AllAppsGroup::Latin('M'),
+                AllAppsGroup::Zhuyin('ㄇ'),
+                AllAppsGroup::Zhuyin('ㄐ'),
+                AllAppsGroup::Zhuyin('ㄗ'),
+            ]
+        );
+        assert!(AllAppsGroup::Zhuyin('ㄇ') < AllAppsGroup::Zhuyin('ㄐ'));
+        assert!(AllAppsGroup::Zhuyin('ㄐ') < AllAppsGroup::Zhuyin('ㄗ'));
+        assert_eq!(names[visible[1]], "命令提示字元");
+        assert_eq!(names[visible[2]], "剪取工具");
+        assert_eq!(names[visible[3]], "記事本");
+        assert_eq!(names[visible[4]], "字元對應表");
     }
 
     #[test]

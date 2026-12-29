@@ -567,7 +567,7 @@ pub fn start_scene(width: i32, height: i32, dpi: u32, view: StartView) -> StartS
     };
     let viewport_h = (footer.top - list_top).max(1);
     let track = Rect {
-        left: width - pad + scale_px(4, dpi),
+        left: width - scale_px(16, dpi),
         top: list_top,
         right: width - scale_px(8, dpi),
         bottom: footer.top - scale_px(8, dpi),

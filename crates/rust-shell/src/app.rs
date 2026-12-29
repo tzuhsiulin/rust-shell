@@ -63,6 +63,7 @@ struct AppState {
     jump_open: bool,
     start_scroll: i32,
     start_scroll_target: i32,
+    scrollbar_visible: bool,
     user_name: String,
     icons: IconCache,
     clock: String,
@@ -650,6 +651,7 @@ unsafe extern "system" fn start_proc(
                         all_apps: state.all_apps,
                         scroll: state.start_scroll,
                         jump_open: state.jump_open,
+                        scrollbar_visible: state.scrollbar_visible,
                         rows: &rows,
                         user_name: &state.user_name,
                         icon_for: &icon_for,
@@ -712,7 +714,11 @@ unsafe extern "system" fn start_proc(
             LRESULT(0)
         }
         0x0113 => {
-            start_scroll_tick(hwnd);
+            if wparam.0 == 3 {
+                hide_scrollbar(hwnd);
+            } else {
+                start_scroll_tick(hwnd);
+            }
             LRESULT(0)
         }
         WM_START_ICONS => {
@@ -809,6 +815,10 @@ fn start_click(x: i32, y: i32) {
                 if let Some(group) = keys.get(index).copied() {
                     state.start_scroll = scroll_to_group(&rows, group);
                     state.start_scroll_target = state.start_scroll;
+                    let start = state.start;
+                    if start != 0 {
+                        show_scrollbar(&mut state, HWND(start as *mut _));
+                    }
                 }
                 state.jump_open = false;
                 if state.start != 0 {
@@ -914,6 +924,7 @@ fn start_wheel(hwnd: HWND, delta: i32) {
         }
         let step = if delta > 0 { -40 } else { 40 };
         state.start_scroll_target = (state.start_scroll_target + step).max(0);
+        show_scrollbar(&mut state, hwnd);
         let reduced = state
             .effects
             .as_ref()
@@ -927,6 +938,29 @@ fn start_wheel(hwnd: HWND, delta: i32) {
             }
         }
         invalidate(hwnd);
+    });
+}
+
+fn show_scrollbar(state: &mut AppState, hwnd: HWND) {
+    state.scrollbar_visible = true;
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(hwnd), 3, 800, None);
+    }
+}
+
+fn hide_scrollbar(hwnd: HWND) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(hwnd), 3);
+        }
+        if matches!(state.start_hover, Some(HitTarget::Scrollbar)) {
+            return;
+        }
+        if state.scrollbar_visible {
+            state.scrollbar_visible = false;
+            invalidate(hwnd);
+        }
     });
 }
 
@@ -959,8 +993,10 @@ fn start_page(forward: bool) {
             (state.start_scroll_target - step).max(0)
         };
         state.start_scroll = state.start_scroll_target;
-        if state.start != 0 {
-            invalidate(HWND(state.start as *mut _));
+        let start = state.start;
+        if start != 0 {
+            show_scrollbar(&mut state, HWND(start as *mut _));
+            invalidate(HWND(start as *mut _));
         }
     });
 }
@@ -987,12 +1023,17 @@ fn move_start_focus(forward: bool) {
         if let StartFocus::Item(index) = state.start_focus {
             if state.all_apps || !state.start_query.trim().is_empty() {
                 let row_top = index as i32 * 40;
+                let before = state.start_scroll;
                 if row_top < state.start_scroll {
                     state.start_scroll_target = row_top;
                     state.start_scroll = row_top;
                 } else if row_top > state.start_scroll + 40 * 8 {
                     state.start_scroll_target = row_top - 40 * 7;
                     state.start_scroll = state.start_scroll_target;
+                }
+                let start = state.start;
+                if start != 0 && state.start_scroll != before {
+                    show_scrollbar(&mut state, HWND(start as *mut _));
                 }
             }
         }
@@ -1149,7 +1190,16 @@ fn start_hover(hwnd: HWND, x: i32, y: i32) {
             .find(|(rect, _)| hit(*rect, x, y))
             .map(|(_, target)| target.clone());
         if next != state.start_hover {
+            let over_bar = matches!(next, Some(HitTarget::Scrollbar));
             state.start_hover = next;
+            if over_bar {
+                state.scrollbar_visible = true;
+            } else if state.scrollbar_visible {
+                unsafe {
+                    let _ =
+                        windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(hwnd), 3, 800, None);
+                }
+            }
             invalidate(hwnd);
         }
     });

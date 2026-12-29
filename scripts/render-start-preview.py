@@ -64,6 +64,7 @@ ZHUYIN = {
     "郵": "ㄧ", "行": "ㄒ", "工": "ㄍ", "控": "ㄎ", "命": "ㄇ", "錄": "ㄌ", "剪": "ㄐ",
     "步": "ㄅ", "畫": "ㄏ", "字": "ㄗ", "遠": "ㄩ", "磁": "ㄘ", "資": "ㄗ",
 }
+ZHUYIN_ORDER = "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦ"
 
 
 def group_all_apps(names: list[str]) -> list[tuple[str, list[str]]]:
@@ -75,9 +76,14 @@ def group_all_apps(names: list[str]) -> list[tuple[str, list[str]]]:
         else:
             key = ZHUYIN.get(first, "#")
         buckets.setdefault(key, []).append(name)
+        buckets[key].sort(key=str.lower)
     latin = sorted((key, buckets[key]) for key in buckets if key.isascii())
-    zhuyin = [(key, buckets[key]) for key in buckets if not key.isascii()]
-    return latin + zhuyin
+    zhuyin = sorted(
+        ((key, buckets[key]) for key in buckets if key in ZHUYIN_ORDER),
+        key=lambda item: ZHUYIN_ORDER.index(item[0]),
+    )
+    other = [(key, buckets[key]) for key in buckets if key == "#"]
+    return latin + zhuyin + other
 
 
 def panel_metrics(query: str) -> tuple[int, list[str], list[str], list[str]]:
@@ -104,7 +110,15 @@ def panel_metrics(query: str) -> tuple[int, list[str], list[str], list[str]]:
     return height, pinned, recommended, listed
 
 
-def render_panel(dark: bool, query: str, focus: str, power_open: bool, all_apps: bool = False) -> Image.Image:
+def render_panel(
+    dark: bool,
+    query: str,
+    focus: str,
+    power_open: bool,
+    all_apps: bool = False,
+    jump_open: bool = False,
+    scrollbar: str = "hidden",
+) -> Image.Image:
     if all_apps:
         query = ""
     width, height, pinned, recommended, listed = (480, *panel_metrics(query))
@@ -169,28 +183,50 @@ def render_panel(dark: bool, query: str, focus: str, power_open: bool, all_apps:
             visible += 1
         y += ((len(recommended) + 1) // 2) * 40 + 12
     if all_apps:
-        draw.rounded_rectangle([16, y, 104, y + 32], radius=4, fill=hover if focus == "back" else bg)
+        back = [16, y, 104, y + 32]
+        draw.rounded_rectangle(back, radius=16, fill=hover if focus == "back" else muted)
         draw.line([(28, y + 10), (22, y + 16), (28, y + 22)], fill=fg, width=2)
         draw.text((36, y + 16), "返回", fill=fg, font=body, anchor="lm")
-        draw.text((112, y + 16), "所有應用程式", fill=subtle, font=caption, anchor="lm")
         y += 36
         grouped = group_all_apps(listed)
         content_top = y
-        for header, names in grouped:
-            if y + 28 > height - 56 - 8:
-                break
-            draw.text((24, y + 14), header, fill=subtle, font=caption, anchor="lm")
-            y += 28
-            for name in names:
-                if y + 40 > height - 56 - 8:
+        if jump_open:
+            keys = [chr(code) for code in range(ord("A"), ord("Z") + 1)]
+            present = {header for header, _ in grouped}
+            keys.extend(ch for ch in ZHUYIN_ORDER if ch in present)
+            cols = 8
+            key = 32
+            panel_h = 16 + ((len(keys) + cols - 1) // cols) * key
+            draw.rounded_rectangle([16, y, 464, y + panel_h], radius=4, fill=muted)
+            for index, label in enumerate(keys):
+                col, row = index % cols, index // cols
+                left = 24 + col * key
+                top = y + 8 + row * key
+                active = label in present
+                color = fg if active else ((120, 120, 120) if dark else (168, 168, 168))
+                draw.text((left + 14, top + 14), label, fill=color, font=caption, anchor="mm")
+        else:
+            for header, names in grouped:
+                if y + 28 > height - 56 - 8:
                     break
-                draw.rounded_rectangle([28, y + 8, 52, y + 32], radius=4, fill=muted)
-                draw.text((40, y + 20), name[0], fill=fg, font=caption, anchor="mm")
-                draw.text((64, y + 20), name, fill=fg, font=body, anchor="lm")
-                y += 40
-        track = [468, content_top, 472, height - 64]
-        draw.rounded_rectangle(track, radius=2, fill=muted)
-        draw.rounded_rectangle([468, content_top, 472, content_top + 80], radius=2, fill=subtle)
+                if focus == f"header-{header}":
+                    draw.rounded_rectangle([16, y, 456, y + 28], radius=4, fill=hover)
+                draw.text((24, y + 14), header, fill=subtle, font=caption, anchor="lm")
+                y += 28
+                for name in names:
+                    if y + 40 > height - 56 - 8:
+                        break
+                    draw.rounded_rectangle([28, y + 8, 52, y + 32], radius=4, fill=muted)
+                    draw.text((40, y + 20), name[0], fill=fg, font=caption, anchor="mm")
+                    draw.text((64, y + 20), name, fill=fg, font=body, anchor="lm")
+                    y += 40
+            if scrollbar != "hidden":
+                bar_w = 6 if scrollbar == "hover" else 2
+                draw.rounded_rectangle(
+                    [472 - bar_w, content_top, 472, content_top + 80],
+                    radius=max(1, bar_w // 2),
+                    fill=subtle,
+                )
     elif searching and listed:
         draw.text((16, y), "搜尋結果", fill=subtle, font=caption)
         y += 24
@@ -288,8 +324,20 @@ def win11_reference(dark: bool) -> Image.Image:
     return image
 
 
-def render(path: Path, dark: bool, query: str, focus: str, power_open: bool, all_apps: bool = False) -> None:
-    compose_preview(render_panel(dark, query, focus, power_open, all_apps), dark).save(path)
+def render(
+    path: Path,
+    dark: bool,
+    query: str,
+    focus: str,
+    power_open: bool,
+    all_apps: bool = False,
+    jump_open: bool = False,
+    scrollbar: str = "hidden",
+) -> None:
+    compose_preview(
+        render_panel(dark, query, focus, power_open, all_apps, jump_open, scrollbar),
+        dark,
+    ).save(path)
 
 
 def render_compare(path: Path, dark: bool) -> None:
@@ -316,15 +364,28 @@ def main() -> int:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "test-results/start-preview")
     out.mkdir(parents=True, exist_ok=True)
     shots = [
-        ("start-light.png", False, "", "search", False),
-        ("start-dark.png", True, "", "search", False),
-        ("start-search.png", False, "設", "item-0", False),
-        ("start-power-menu.png", True, "", "shutdown", True),
-        ("start-all-apps.png", False, "", "back", False),
-        ("start-all-apps-dark.png", True, "", "back", False),
+        ("start-light.png", False, "", "search", False, False, "hidden"),
+        ("start-dark.png", True, "", "search", False, False, "hidden"),
+        ("start-search.png", False, "設", "item-0", False, False, "hidden"),
+        ("start-power-menu.png", True, "", "shutdown", True, False, "hidden"),
+        ("start-all-apps.png", False, "", "back", False, False, "hidden"),
+        ("start-all-apps-dark.png", True, "", "back", False, False, "hidden"),
+        ("start-all-apps-scroll.png", False, "", "back", False, False, "idle"),
+        ("start-all-apps-scroll-hover.png", False, "", "back", False, False, "hover"),
+        ("start-all-apps-jump.png", False, "", "header-ㄇ", False, True, "hidden"),
+        ("start-all-apps-jump-dark.png", True, "", "header-ㄇ", False, True, "hidden"),
     ]
-    for name, dark, query, focus, power_open in shots:
-        render(out / name, dark, query, focus, power_open, all_apps=name.startswith("start-all-apps"))
+    for name, dark, query, focus, power_open, jump_open, scrollbar in shots:
+        render(
+            out / name,
+            dark,
+            query,
+            focus,
+            power_open,
+            all_apps=name.startswith("start-all-apps"),
+            jump_open=jump_open,
+            scrollbar=scrollbar,
+        )
         print(out / name)
     render_compare(out / "start-vs-win11-light.png", False)
     render_compare(out / "start-vs-win11-dark.png", True)
