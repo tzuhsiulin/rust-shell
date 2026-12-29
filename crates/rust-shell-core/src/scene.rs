@@ -70,6 +70,58 @@ pub fn taskbar_scene(width: i32, height: i32, dpi: u32, window_count: usize) -> 
     }
 }
 
+/// Start popup geometry at the given client size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartScene {
+    pub search: Rect,
+    pub items: Vec<Rect>,
+    pub log_off: Rect,
+    pub restart: Rect,
+    pub shut_down: Rect,
+    pub explorer: Rect,
+}
+
+pub fn start_scene(width: i32, height: i32, dpi: u32, visible_items: usize) -> StartScene {
+    let pad = scale_px(16, dpi);
+    let row = scale_px(36, dpi);
+    let gap = scale_px(4, dpi);
+    let search = Rect {
+        left: pad,
+        top: pad,
+        right: width - pad,
+        bottom: pad + scale_px(40, dpi),
+    };
+    let actions_top = height - pad - (row + gap) * 4;
+    let mut items = Vec::new();
+    let mut y = search.bottom + scale_px(12, dpi);
+    for _ in 0..visible_items {
+        if y + row > actions_top - gap {
+            break;
+        }
+        items.push(Rect {
+            left: pad,
+            top: y,
+            right: width - pad,
+            bottom: y + row,
+        });
+        y += row + gap;
+    }
+    let action = |index: i32| Rect {
+        left: pad,
+        top: actions_top + index * (row + gap),
+        right: width - pad,
+        bottom: actions_top + index * (row + gap) + row,
+    };
+    StartScene {
+        search,
+        items,
+        log_off: action(0),
+        restart: action(1),
+        shut_down: action(2),
+        explorer: action(3),
+    }
+}
+
 pub fn active_pip(button: Rect, dpi: u32) -> Rect {
     let width = scale_px(ACTIVE_PIP_WIDTH, dpi);
     let height = scale_px(ACTIVE_PIP_HEIGHT, dpi).max(2);
@@ -114,5 +166,15 @@ mod tests {
         let pip = active_pip(button, 96);
         assert_eq!(pip.width(), 16);
         assert_eq!(pip.left + pip.right, button.left + button.right);
+    }
+
+    #[test]
+    fn start_search_sits_above_the_list_and_power_row() {
+        let scene = start_scene(360, 520, 96, 6);
+        assert_eq!(scene.search.top, 16);
+        assert_eq!(scene.items.len(), 6);
+        assert!(scene.items[0].top >= scene.search.bottom + 12);
+        assert!(scene.explorer.bottom <= 520 - 16);
+        assert!(scene.log_off.top > scene.items.last().unwrap().bottom);
     }
 }

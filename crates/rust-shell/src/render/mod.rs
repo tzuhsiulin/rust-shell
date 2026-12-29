@@ -8,7 +8,7 @@ mod composition;
 mod gdi;
 
 pub use composition::CompositionEffects;
-pub use gdi::{paint_desktop, paint_start, paint_taskbar, HitTarget, TaskbarPaint};
+pub use gdi::{paint_desktop, paint_start, paint_taskbar, HitTarget, StartPaint, TaskbarPaint};
 
 use rust_shell_core::{EffectSettings, EffectsLayer, NullEffects};
 

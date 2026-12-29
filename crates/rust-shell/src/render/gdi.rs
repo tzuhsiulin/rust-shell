@@ -1,7 +1,9 @@
 use crate::start_menu::StartItem;
 use crate::theme::{rgb, Theme};
 use crate::window_list::TaskWindow;
-use rust_shell_core::{active_pip, scale_px, taskbar_scene, Rect, TaskbarLayout};
+use rust_shell_core::{
+    active_pip, scale_px, start_scene, taskbar_scene, Rect, StartFocus, TaskbarLayout,
+};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -18,11 +20,21 @@ pub enum HitTarget {
     Start,
     Window(isize),
     StartItem(usize),
+    Search,
     LogOff,
     Restart,
     ShutDown,
     LaunchExplorer,
     Clock,
+}
+
+pub struct StartPaint<'a> {
+    pub theme: Theme,
+    pub dpi: u32,
+    pub items: &'a [StartItem],
+    pub visible: &'a [usize],
+    pub query: &'a str,
+    pub focus: StartFocus,
 }
 
 pub struct TaskbarPaint<'a> {
@@ -118,68 +130,106 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
     hits
 }
 
-pub fn paint_start(
-    hwnd: HWND,
-    theme: Theme,
-    dpi: u32,
-    items: &[StartItem],
-) -> Vec<(RECT, HitTarget)> {
+pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)> {
     let mut hits = Vec::new();
     unsafe {
         let mut ps = PAINTSTRUCT::default();
         let hdc = BeginPaint(hwnd, &mut ps);
         let mut rect = RECT::default();
         let _ = GetClientRect(hwnd, &mut rect);
-        fill(hdc, &rect, theme.background);
-        let font = ui_font(dpi);
+        fill(hdc, &rect, paint.theme.background);
+        let font = ui_font(paint.dpi);
         let old = SelectObject(hdc, font.into());
         SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, COLORREF(theme.foreground));
+        SetTextColor(hdc, COLORREF(paint.theme.foreground));
 
-        let pad = scale_px(16, dpi);
-        let row = scale_px(32, dpi);
-        let mut y = pad;
-        let header = RECT {
-            left: pad,
-            top: y,
-            right: rect.right - pad,
-            bottom: y + row,
+        let scene = start_scene(
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            paint.dpi,
+            paint.visible.len(),
+        );
+        let search = to_win(scene.search);
+        fill_round(
+            hdc,
+            &search,
+            if paint.focus == StartFocus::Search {
+                paint.theme.hover
+            } else {
+                paint.theme.muted
+            },
+            paint.dpi,
+        );
+        let mut search_label = search;
+        search_label.left += scale_px(12, paint.dpi);
+        let placeholder = if paint.query.is_empty() {
+            "搜尋應用程式"
+        } else {
+            paint.query
         };
-        draw_label(hdc, header, "開始功能表", false);
-        y += row + scale_px(8, dpi);
+        draw_label(hdc, search_label, placeholder, false);
+        hits.push((search, HitTarget::Search));
 
-        let max_items = 12usize;
-        for (index, item) in items.iter().take(max_items).enumerate() {
-            let row_rect = RECT {
-                left: pad,
-                top: y,
-                right: rect.right - pad,
-                bottom: y + row,
+        for (visible_index, (slot, item_index)) in
+            scene.items.iter().zip(paint.visible.iter()).enumerate()
+        {
+            let Some(item) = paint.items.get(*item_index) else {
+                continue;
             };
-            fill(hdc, &row_rect, theme.muted);
-            draw_label(hdc, row_rect, &item.name, false);
-            hits.push((row_rect, HitTarget::StartItem(index)));
-            y += row + scale_px(4, dpi);
+            let row = to_win(*slot);
+            fill_round(
+                hdc,
+                &row,
+                if paint.focus == StartFocus::Item(visible_index) {
+                    paint.theme.hover
+                } else {
+                    paint.theme.muted
+                },
+                paint.dpi,
+            );
+            let mut label = row;
+            label.left += scale_px(12, paint.dpi);
+            draw_label(hdc, label, &item.name, false);
+            hits.push((row, HitTarget::StartItem(*item_index)));
         }
 
         let actions = [
-            ("登出", HitTarget::LogOff),
-            ("重新啟動", HitTarget::Restart),
-            ("關機", HitTarget::ShutDown),
-            ("開啟檔案總管", HitTarget::LaunchExplorer),
+            (scene.log_off, "登出", HitTarget::LogOff, StartFocus::LogOff),
+            (
+                scene.restart,
+                "重新啟動",
+                HitTarget::Restart,
+                StartFocus::Restart,
+            ),
+            (
+                scene.shut_down,
+                "關機",
+                HitTarget::ShutDown,
+                StartFocus::ShutDown,
+            ),
+            (
+                scene.explorer,
+                "開啟檔案總管",
+                HitTarget::LaunchExplorer,
+                StartFocus::LaunchExplorer,
+            ),
         ];
-        y += scale_px(8, dpi);
-        for (label, target) in actions {
-            let row_rect = RECT {
-                left: pad,
-                top: y,
-                right: rect.right - pad,
-                bottom: y + row,
-            };
-            fill(hdc, &row_rect, theme.muted);
-            draw_label(hdc, row_rect, label, false);
-            hits.push((row_rect, target));
-            y += row + scale_px(4, dpi);
+        for (slot, label_text, target, focus) in actions {
+            let row = to_win(slot);
+            fill_round(
+                hdc,
+                &row,
+                if paint.focus == focus {
+                    paint.theme.hover
+                } else {
+                    paint.theme.muted
+                },
+                paint.dpi,
+            );
+            let mut label = row;
+            label.left += scale_px(12, paint.dpi);
+            draw_label(hdc, label, label_text, false);
+            hits.push((row, target));
         }
 
         SelectObject(hdc, old);

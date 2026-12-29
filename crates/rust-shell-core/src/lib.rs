@@ -21,8 +21,11 @@ pub use layout::{scale_px, TaskbarLayout};
 pub use liveness::{judge_liveness, Liveness, LivenessSample};
 pub use paths::{guard_log_dir, install_dir, DISABLE_MARKER_NAME};
 pub use perf::{COLD_START_BUDGET_MS, FILTER_10K_BUDGET_US, IDLE_WORKING_SET_BUDGET};
-pub use scene::{active_pip, taskbar_scene, Rect, TaskbarScene};
+pub use scene::{active_pip, start_scene, taskbar_scene, Rect, StartScene, TaskbarScene};
 pub use shell_events::{shell_hook_needs_window_refresh, win_event_needs_window_refresh};
-pub use start_menu::{is_shortcut_file, shortcut_display_name, StartMenuRoot};
+pub use start_menu::{
+    filter_start_indices, is_shortcut_file, shortcut_display_name, start_item_matches, StartFocus,
+    StartMenuRoot,
+};
 pub use tokens::{Palette, RADIUS_CONTROL, TYPE_BODY};
 pub use window_filter::{is_taskbar_window, WindowSnapshot};

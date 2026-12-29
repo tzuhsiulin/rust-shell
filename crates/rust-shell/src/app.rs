@@ -4,24 +4,30 @@ use crate::ime::start_ex_style;
 use crate::launch::{detach_console_and_sanitize_stdio, spawn_quiet};
 use crate::render::{
     paint_desktop as gdi_paint_desktop, paint_start, paint_taskbar as gdi_paint_taskbar, HitTarget,
-    ShellEffects, TaskbarPaint,
+    ShellEffects, StartPaint, TaskbarPaint,
 };
 use crate::start_menu::{enumerate_start_menu, launch_start_item, StartItem};
 use crate::taskbar;
 use crate::theme::{apply_fluent_chrome, effect_settings, Theme};
 use crate::window_list::{activate_window, enumerate_task_windows, TaskWindow};
-use rust_shell_core::{scale_px, EffectsLayer, TaskbarLayout};
+use rust_shell_core::{
+    filter_start_indices, scale_px, start_scene, EffectsLayer, StartFocus, TaskbarLayout,
+};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use windows::core::w;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{CreateSolidBrush, SetBkColor, SetTextColor};
 use windows::Win32::System::Shutdown::{
     ExitWindowsEx, EWX_LOGOFF, EWX_REBOOT, EWX_SHUTDOWN, SHUTDOWN_REASON,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, LoadCursorW,
-    RegisterClassW, ShowWindow, TranslateMessage, HMENU, IDC_ARROW, MSG, SW_SHOW, WM_DESTROY,
-    WM_LBUTTONUP, WM_PAINT, WNDCLASSW, WS_POPUP,
+    CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+    GetWindowTextW, LoadCursorW, RegisterClassW, SetWindowLongPtrW, ShowWindow, TranslateMessage,
+    EN_CHANGE, ES_AUTOHSCROLL, GWLP_WNDPROC, HMENU, IDC_ARROW, MSG, SW_SHOW, WM_COMMAND,
+    WM_CTLCOLOREDIT, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONUP, WM_PAINT, WNDCLASSW, WNDPROC, WS_CHILD,
+    WS_POPUP, WS_VISIBLE,
 };
 
 const START_CLASS: windows::core::PCWSTR = w!("RustShellStart");
@@ -36,15 +42,23 @@ struct AppState {
     desktop: isize,
     taskbar: isize,
     start: isize,
+    start_edit: isize,
     windows: Vec<TaskWindow>,
     start_items: Vec<StartItem>,
+    start_visible: Vec<usize>,
+    start_query: String,
+    start_focus: StartFocus,
     taskbar_hits: Vec<(RECT, HitTarget)>,
     start_hits: Vec<(RECT, HitTarget)>,
     hover: Option<HitTarget>,
     pressed: Option<HitTarget>,
     clock: String,
+    search_brush: isize,
     effects: Option<ShellEffects>,
 }
+
+const SEARCH_ID: isize = 100;
+static EDIT_PROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
 pub fn run(dev: bool) -> windows::core::Result<()> {
     if !dev {
@@ -284,14 +298,109 @@ fn open_start() -> windows::core::Result<()> {
             let mut state = state.borrow_mut();
             state.start = hwnd.0 as isize;
             state.start_items = enumerate_start_menu();
+            state.start_query.clear();
+            state.start_focus = StartFocus::Search;
+            refresh_start_visible(&mut state);
             if let Some(effects) = state.effects.as_mut() {
                 let _ = effects.attach_functional_window(hwnd.0 as isize);
                 let _ = effects.play_popover_open();
             }
         });
+        create_search_edit(hwnd, dpi)?;
         let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetFocus(Some(hwnd));
+        STATE.with(|state| {
+            let edit = state.borrow().start_edit;
+            if edit != 0 {
+                let _ = SetFocus(Some(HWND(edit as *mut _)));
+            }
+        });
     }
     Ok(())
+}
+
+fn create_search_edit(parent: HWND, dpi: u32) -> windows::core::Result<()> {
+    unsafe {
+        let instance = crate::win::module_instance()?;
+        let mut rect = RECT::default();
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(parent, &mut rect);
+        let scene = start_scene(rect.right - rect.left, rect.bottom - rect.top, dpi, 0);
+        let edit = CreateWindowExW(
+            Default::default(),
+            w!("EDIT"),
+            w!(""),
+            WS_CHILD
+                | WS_VISIBLE
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+            scene.search.left + scale_px(8, dpi),
+            scene.search.top + scale_px(8, dpi),
+            scene.search.width() - scale_px(16, dpi),
+            scene.search.height() - scale_px(16, dpi),
+            Some(parent),
+            Some(HMENU(SEARCH_ID as *mut _)),
+            Some(instance),
+            None,
+        )?;
+        let previous = SetWindowLongPtrW(edit, GWLP_WNDPROC, edit_proc as *const () as isize);
+        EDIT_PROC.store(previous, std::sync::atomic::Ordering::SeqCst);
+        STATE.with(|state| state.borrow_mut().start_edit = edit.0 as isize);
+        Ok(())
+    }
+}
+
+unsafe extern "system" fn edit_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if msg == WM_KEYDOWN {
+        match wparam.0 as u32 {
+            0x1B | 0x0D | 0x26 | 0x28 => {
+                start_key(wparam.0 as u32);
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+    }
+    let previous = EDIT_PROC.load(std::sync::atomic::Ordering::SeqCst);
+    let proc: WNDPROC = std::mem::transmute(previous);
+    CallWindowProcW(proc, hwnd, msg, wparam, lparam)
+}
+
+fn refresh_start_visible(state: &mut AppState) {
+    let names: Vec<&str> = state
+        .start_items
+        .iter()
+        .map(|item| item.name.as_str())
+        .collect();
+    state.start_visible = filter_start_indices(&names, &state.start_query);
+    if let StartFocus::Item(index) = state.start_focus {
+        if index >= state.start_visible.len() {
+            state.start_focus = if state.start_visible.is_empty() {
+                StartFocus::Search
+            } else {
+                StartFocus::Item(state.start_visible.len() - 1)
+            };
+        }
+    }
+}
+
+fn read_search_query() {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.start_edit == 0 {
+            return;
+        }
+        let mut buf = [0u16; 256];
+        let len =
+            unsafe { GetWindowTextW(HWND(state.start_edit as *mut _), &mut buf) }.max(0) as usize;
+        state.start_query = String::from_utf16_lossy(&buf[..len]);
+        refresh_start_visible(&mut state);
+        if state.start != 0 {
+            invalidate(HWND(state.start as *mut _));
+        }
+    });
 }
 
 fn close_start() {
@@ -302,6 +411,8 @@ fn close_start() {
                 let _ = DestroyWindow(HWND(state.start as *mut _));
             }
             state.start = 0;
+            state.start_edit = 0;
+            state.start_query.clear();
         }
     });
 }
@@ -334,8 +445,44 @@ unsafe extern "system" fn start_proc(
             STATE.with(|state| {
                 let mut state = state.borrow_mut();
                 let dpi = dpi_for_window(hwnd);
-                state.start_hits = paint_start(hwnd, Theme::current(), dpi, &state.start_items);
+                let paint = StartPaint {
+                    theme: Theme::current(),
+                    dpi,
+                    items: &state.start_items,
+                    visible: &state.start_visible,
+                    query: &state.start_query,
+                    focus: state.start_focus,
+                };
+                state.start_hits = paint_start(hwnd, &paint);
             });
+            LRESULT(0)
+        }
+        WM_COMMAND => {
+            let id = (wparam.0 & 0xFFFF) as isize;
+            let code = ((wparam.0 >> 16) & 0xFFFF) as u32;
+            if id == SEARCH_ID && code == EN_CHANGE {
+                read_search_query();
+            }
+            LRESULT(0)
+        }
+        WM_CTLCOLOREDIT => {
+            let theme = Theme::current();
+            let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut _);
+            unsafe {
+                SetTextColor(hdc, COLORREF(theme.foreground));
+                SetBkColor(hdc, COLORREF(theme.muted));
+            }
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                if state.search_brush == 0 {
+                    let brush = unsafe { CreateSolidBrush(COLORREF(theme.muted)) };
+                    state.search_brush = brush.0 as isize;
+                }
+                LRESULT(state.search_brush)
+            })
+        }
+        WM_KEYDOWN => {
+            start_key(wparam.0 as u32);
             LRESULT(0)
         }
         WM_LBUTTONUP => {
@@ -345,7 +492,11 @@ unsafe extern "system" fn start_proc(
             LRESULT(0)
         }
         WM_DESTROY => {
-            STATE.with(|state| state.borrow_mut().start = 0);
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                state.start = 0;
+                state.start_edit = 0;
+            });
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -362,6 +513,17 @@ fn start_click(x: i32, y: i32) {
             .map(|(_, target)| target.clone())
     });
     match action {
+        Some(HitTarget::Search) => {
+            STATE.with(|state| {
+                let edit = state.borrow().start_edit;
+                if edit != 0 {
+                    unsafe {
+                        let _ = SetFocus(Some(HWND(edit as *mut _)));
+                    }
+                }
+                state.borrow_mut().start_focus = StartFocus::Search;
+            });
+        }
         Some(HitTarget::StartItem(index)) => {
             let item = STATE.with(|state| state.borrow().start_items.get(index).cloned());
             if let Some(item) = item {
@@ -388,6 +550,101 @@ fn start_click(x: i32, y: i32) {
             }
         }
         Some(HitTarget::LaunchExplorer) => {
+            close_start();
+            let explorer = PathBuf::from(r"C:\Windows\explorer.exe");
+            let _ = spawn_quiet(explorer);
+        }
+        _ => {}
+    }
+}
+
+fn start_key(vk: u32) {
+    const VK_RETURN: u32 = 0x0D;
+    const VK_ESCAPE: u32 = 0x1B;
+    const VK_UP: u32 = 0x26;
+    const VK_DOWN: u32 = 0x28;
+    match vk {
+        VK_ESCAPE => close_start(),
+        VK_DOWN => move_start_focus(true),
+        VK_UP => move_start_focus(false),
+        VK_RETURN => activate_start_focus(),
+        _ => {}
+    }
+}
+
+fn move_start_focus(forward: bool) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let visible = state.start_visible.len();
+        state.start_focus = if forward {
+            state.start_focus.next(visible)
+        } else {
+            state.start_focus.prev(visible)
+        };
+        if state.start != 0 {
+            invalidate(HWND(state.start as *mut _));
+        }
+        unsafe {
+            if state.start_focus == StartFocus::Search && state.start_edit != 0 {
+                let _ = SetFocus(Some(HWND(state.start_edit as *mut _)));
+            } else if state.start != 0 {
+                let _ = SetFocus(Some(HWND(state.start as *mut _)));
+            }
+        }
+    });
+}
+
+fn activate_start_focus() {
+    let focus = STATE.with(|state| state.borrow().start_focus);
+    match focus {
+        StartFocus::Search => {
+            let first = STATE.with(|state| state.borrow().start_visible.first().copied());
+            if let Some(index) = first {
+                launch_visible_item(index);
+            }
+        }
+        StartFocus::Item(visible) => {
+            let index = STATE.with(|state| state.borrow().start_visible.get(visible).copied());
+            if let Some(index) = index {
+                launch_visible_item(index);
+            }
+        }
+        StartFocus::LogOff => start_click_target(HitTarget::LogOff),
+        StartFocus::Restart => start_click_target(HitTarget::Restart),
+        StartFocus::ShutDown => start_click_target(HitTarget::ShutDown),
+        StartFocus::LaunchExplorer => start_click_target(HitTarget::LaunchExplorer),
+    }
+}
+
+fn launch_visible_item(index: usize) {
+    let item = STATE.with(|state| state.borrow().start_items.get(index).cloned());
+    if let Some(item) = item {
+        launch_start_item(&item);
+    }
+    close_start();
+}
+
+fn start_click_target(target: HitTarget) {
+    match target {
+        HitTarget::LogOff => {
+            close_start();
+            unsafe {
+                let _ = ExitWindowsEx(EWX_LOGOFF, SHUTDOWN_REASON(0));
+            }
+        }
+        HitTarget::Restart => {
+            close_start();
+            unsafe {
+                let _ = ExitWindowsEx(EWX_REBOOT, SHUTDOWN_REASON(0));
+            }
+        }
+        HitTarget::ShutDown => {
+            close_start();
+            unsafe {
+                let _ = ExitWindowsEx(EWX_SHUTDOWN, SHUTDOWN_REASON(0));
+            }
+        }
+        HitTarget::LaunchExplorer => {
             close_start();
             let explorer = PathBuf::from(r"C:\Windows\explorer.exe");
             let _ = spawn_quiet(explorer);
