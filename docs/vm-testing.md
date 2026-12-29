@@ -1,0 +1,34 @@
+# VM 測試
+
+只對 Hyper-V VM `RustShellTest` 執行。腳本若發現目標不是這台 VM，或來賓電腦名稱是 `HOST-PC`，會直接拒絕。
+
+## 執行
+
+在已重新登入、且具有 Hyper-V 權限的 `HOST-PC` 上：
+
+```powershell
+cargo build --workspace --release --locked
+.\scripts\vm\Invoke-RustShellVmTest.ps1 -VmName RustShellTest
+```
+
+腳本會做這些事：
+
+1. 用 PowerShell Direct 把 `rust-shell.exe` 與 `rust-shell-guard.exe` 複製到 VM 的 `C:\Program Files\rust-shell`。
+2. 只把 `shelltest` 的 Winlogon Shell 設成 guard。
+3. 重開 VM 並等待。
+4. 檢查 `rust-shell` 與 `rust-shell-guard` 在執行、`explorer` 不是 shell、mutex 狀態、guard 記錄、事件 1000/1001，以及 Windows Search 沒有被停用。
+5. 用 `Msvm_VirtualSystemManagementService.GetVirtualSystemThumbnailImage` 截圖。
+6. 把報告寫到 `test-results/<timestamp>/`。
+7. 還原檢查點 `clean-baseline`。
+
+## 手動檢查
+
+自動腳本還不能代替這些項目：
+
+- 注音候選字視窗
+- 微軟拼音候選字視窗
+- 最大化視窗是否停在工作列上方
+- Win+Tab
+- 開啟設定
+
+這些步驟寫在 `.cursor/skills/verify-rust-shell/SKILL.md`。

@@ -1,0 +1,20 @@
+//! Shared, platform-neutral policy for rust-shell.
+//!
+//! Win32 calls stay in the `rust-shell` and `rust-shell-guard` binaries so this
+//! crate can be unit-tested on any host, including CI.
+
+pub mod crash;
+pub mod effects;
+pub mod layout;
+pub mod liveness;
+pub mod paths;
+pub mod start_menu;
+pub mod window_filter;
+
+pub use crash::{CrashDecision, CrashPolicy, CrashTracker};
+pub use effects::{EffectSettings, EffectsLayer, MaterialSurface, NullEffects};
+pub use layout::{scale_px, TaskbarLayout};
+pub use liveness::{judge_liveness, Liveness, LivenessSample};
+pub use paths::{guard_log_dir, install_dir, DISABLE_MARKER_NAME};
+pub use start_menu::{is_shortcut_file, shortcut_display_name, StartMenuRoot};
+pub use window_filter::{is_taskbar_window, WindowSnapshot};

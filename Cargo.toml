@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rust-shell-core",
+    "crates/rust-shell",
+    "crates/rust-shell-guard",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+rust-version = "1.85"
+
+[workspace.dependencies]
+rust-shell-core = { path = "crates/rust-shell-core" }
+windows = { version = "0.101", default-features = false }
+windows-numerics = "0.101"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

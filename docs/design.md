@@ -1,0 +1,30 @@
+# 設計方向
+
+## 系統切分
+
+`rust-shell-guard.exe` 是監督者，也是註冊的 shell。`rust-shell.exe` 負責桌面與工作列。兩者分開，對應 WinRust 把 rs-shell 與 topbar 拆開的做法。我們不沿用 WinRust 的 UI。
+
+guard 用子程序結束狀態與 `Local\rust-shell-single` mutex 判斷存活。視窗還沒出現，不代表程序已死。
+
+純邏輯放在 `rust-shell-core`，所以單元測試可在非 Windows 主機跑。Win32 呼叫留在兩個執行檔。
+
+## 畫面
+
+基礎是 Fluent 2 與 Windows token：Segoe UI Variable、淺色與深色、Per-Monitor V2 DPI、鍵盤操作。
+
+外觀保持乾淨、留白足夠、顏色克制。半透明材質只放在功能層：工作列用接近 Mica 的系統背景，開始功能表用 Acrylic。桌面是內容層，保持不透明。
+
+圓角依 Windows 11 規範：頂層視窗 8px，按鈕與列 4px。DWM 負責頂層圓角。
+
+繪圖效果走 `Windows.UI.Composition`，不走 DirectComposition。效果可關，並有 reduced-motion。完整的模糊、dock 放大、hover glow 仍是 stub，但呼叫點已在 `EffectsLayer` 後面。
+
+不要使用 Apple 商標、圖示或 SF 字型。
+
+## 這個骨架還沒做完的部分
+
+- 完整 UI Automation provider
+- 高斯模糊效果圖
+- dock 放大、hover glow、開始功能表滑入動畫
+- 多螢幕工作列
+- 程式碼簽章
+- 在 VM 取得實機截圖

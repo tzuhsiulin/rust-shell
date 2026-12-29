@@ -1,0 +1,11 @@
+rust-shell
+
+This project studied HuhDept/WinRust and Alttrest/RustShell. It does not copy
+large source chunks from either project.
+
+WinRust is dual-licensed MIT OR Apache-2.0. If a later change adapts WinRust
+code, keep the Apache-2.0 attribution and mark the modified files.
+
+Vendored pstack skill files under `.cursor/skills/vendor/` come from
+https://github.com/cursor/plugins (pstack). Those files keep the MIT license
+in `.cursor/skills/vendor/LICENSE`.

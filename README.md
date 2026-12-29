@@ -1,7 +1,39 @@
 ﻿# rust-shell
 
-用 Rust + windows-rs 開發的 Windows 殼層（取代 explorer.exe）實驗專案。
+用 Rust 與官方 `windows` crate 做的 Windows shell 替代方案。目標是取代登入後的 `explorer.exe`，提供桌面、工作列與開始功能表。
 
-- 目標（MVP）：可取代 explorer 作為 shell 啟動、基本桌面、簡單工作列
-- 保護機制：shell 掛掉時自動退回 explorer
-- 所有實際 shell 替換測試只在 Hyper-V 虛擬機（RustShellTest）裡進行，不改實體機
+實際把某個帳戶的 shell 換掉，只能在 Hyper-V VM `RustShellTest` 裡做。不要在實體機 `HOST-PC` 上更換 shell。
+
+## 這個版本有什麼
+
+- `rust-shell-guard.exe` 是註冊的 shell。它啟動 `rust-shell.exe`，失敗太多次就退回 `C:\Windows\explorer.exe`。
+- `rust-shell.exe` 畫底層桌面、AppBar 工作列、開始功能表捷徑、視窗按鈕與時鐘。
+- `--dev` 讓工作列跟 Explorer 並存，方便開發。
+- 安裝位置是 `C:\Program Files\rust-shell`。
+
+## 建置
+
+需要 Windows 與 Rust 1.85 以上。
+
+```powershell
+cargo build --workspace --release --locked
+cargo test --workspace --locked
+```
+
+開發時可執行：
+
+```powershell
+.\target\release\rust-shell.exe --dev
+```
+
+## 文件
+
+- [擁有者準備事項](docs/owner-setup.md)
+- [VM 測試](docs/vm-testing.md)
+- [設計方向](docs/design.md)
+- [WinRust 議題對照](docs/winrust-lessons.md)
+- [研究報告](docs/research/winrust-critique-and-ui.md)
+
+## 已知風險
+
+目前建置沒有程式碼簽章。Defender 可能誤判。正式發布前要簽章。
