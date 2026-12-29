@@ -33,9 +33,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetMessageW, GetSystemMetrics, GetWindowTextLengthW, GetWindowTextW, HideCaret,
     LoadCursorW, RegisterClassW, SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowCaret,
     ShowWindow, TranslateMessage, EN_CHANGE, ES_AUTOHSCROLL, GWLP_WNDPROC, HMENU, IDC_ARROW, MSG,
-    SET_WINDOW_POS_FLAGS, SM_CXBORDER, SWP_NOZORDER, SW_SHOW, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_DESTROY, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONUP, WM_PAINT, WM_SETFOCUS, WNDCLASSW, WNDPROC,
-    WS_CHILD, WS_POPUP, WS_VISIBLE,
+    SET_WINDOW_POS_FLAGS, SM_CXBORDER, SWP_NOZORDER, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_COMMAND,
+    WM_CTLCOLOREDIT, WM_DESTROY, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONUP, WM_PAINT, WM_SETFOCUS,
+    WNDCLASSW, WNDPROC, WS_CHILD, WS_POPUP, WS_VISIBLE,
 };
 
 const START_CLASS: windows::core::PCWSTR = w!("RustShellStart");
@@ -672,17 +672,27 @@ fn read_search_query() {
 }
 
 fn close_start() {
-    STATE.with(|state| {
+    let hwnd = STATE.with(|state| {
         let mut state = state.borrow_mut();
-        if state.start != 0 {
-            unsafe {
-                let _ = DestroyWindow(HWND(state.start as *mut _));
-            }
-            state.start = 0;
-            state.start_edit = 0;
-            state.start_query.clear();
-        }
+        let hwnd = state.start;
+        state.start = 0;
+        state.start_edit = 0;
+        state.start_query.clear();
+        hwnd
     });
+    if hwnd != 0 {
+        unsafe {
+            let _ = DestroyWindow(HWND(hwnd as *mut _));
+        }
+    }
+}
+
+fn start_deactivate(other: HWND) {
+    let taskbars = STATE.with(|state| state.borrow().taskbars.clone());
+    if taskbars.contains(&(other.0 as isize)) {
+        return;
+    }
+    close_start();
 }
 
 fn register_start() -> windows::core::Result<()> {
@@ -826,6 +836,12 @@ unsafe extern "system" fn start_proc(
                     }
                 }
             });
+            LRESULT(0)
+        }
+        WM_ACTIVATE => {
+            if (wparam.0 as u32) & 0xFFFF == WA_INACTIVE {
+                start_deactivate(HWND(lparam.0 as *mut _));
+            }
             LRESULT(0)
         }
         WM_DESTROY => {

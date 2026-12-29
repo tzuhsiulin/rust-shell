@@ -45,6 +45,11 @@ jobs:
           name: start-flyout-shots
           path: ${{ runner.temp }}/start-flyout-shots
           if-no-files-found: error
+      - name: Probe Start dismiss paths
+        shell: pwsh
+        run: |
+          powershell -File scripts/ci-windows-start-dismiss.ps1 -Exe ".\target\release\rust-shell.exe" -Label branch
+          if ($LASTEXITCODE -ne 0) { throw "branch Start dismiss probe failed: $LASTEXITCODE" }
       - name: Prove Start icon extraction
         shell: pwsh
         run: powershell -File scripts/ci-windows-start-icons.ps1
