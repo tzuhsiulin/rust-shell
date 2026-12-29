@@ -73,11 +73,18 @@ def draw_overflow_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int,
 
 
 def draw_network_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, int, int], scale: float) -> None:
-    cx = (rect["left"] + rect["right"]) / 2
-    cy = rect["bottom"] - 2 * scale
-    width = max(2, int(2 * scale))
-    for radius in (4 * scale, 6 * scale, 8 * scale):
-        draw.arc([cx - radius, cy - radius, cx + radius, cy + radius], start=200, end=340, fill=color, width=width)
+    stroke = max(1, int(round(scale)))
+    cx = int(round((rect["left"] + rect["right"]) / 2))
+    cy = int(round(rect["bottom"] - 3 * scale))
+    for radius in (int(round(3 * scale)), int(round(5 * scale)), int(round(7 * scale))):
+        draw.arc(
+            [cx - radius, cy - radius, cx + radius, cy + radius],
+            start=200,
+            end=340,
+            fill=color,
+            width=stroke,
+        )
+    draw.ellipse([cx - stroke, cy - stroke, cx + stroke, cy + stroke], fill=color)
 
 
 def draw_volume_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, int, int], scale: float) -> None:
@@ -220,6 +227,7 @@ def main() -> int:
         ("taskbar-dark-96.png", 1280, 96, True, None),
         ("taskbar-light-hover.png", 1280, 96, False, "window-1"),
         ("taskbar-light-144.png", 1920, 144, False, None),
+        ("taskbar-dark-144.png", 1920, 144, True, None),
         ("taskbar-dark-start-hover.png", 1280, 96, True, "start"),
         ("taskbar-dark-hover.png", 1280, 96, True, "window-1"),
         ("taskbar-light-overflow-hover.png", 1280, 96, False, "overflow"),

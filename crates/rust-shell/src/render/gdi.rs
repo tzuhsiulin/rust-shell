@@ -12,7 +12,7 @@ use windows::Win32::Graphics::Gdi::{
     EndPaint, FillRect, GetStockObject, LineTo, MoveToEx, Polygon, RoundRect, SelectObject,
     SetBkMode, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DT_CENTER,
     DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_NORMAL, FW_SEMIBOLD, HDC,
-    NULL_BRUSH, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
+    NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DrawIconEx, GetClientRect, DI_NORMAL, HICON};
 
@@ -920,30 +920,45 @@ fn draw_system_tray_glyph(hdc: HDC, rect: RECT, glyph: TrayGlyph, color: u32, dp
 }
 
 fn draw_network_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
-    let stroke = scale_px(START_GLYPH_STROKE, dpi).max(2);
+    let stroke = scale_px(1, dpi).max(1);
     let cx = (rect.left + rect.right) / 2;
-    let cy = rect.bottom - scale_px(2, dpi);
+    let cy = rect.bottom - scale_px(3, dpi);
+    let radii = [scale_px(3, dpi), scale_px(5, dpi), scale_px(7, dpi)];
     unsafe {
         let brush = GetStockObject(NULL_BRUSH);
         let pen = CreatePen(PS_SOLID, stroke, COLORREF(color));
         let old_brush = SelectObject(hdc, brush);
         let old_pen = SelectObject(hdc, pen.into());
-        for radius in [scale_px(4, dpi), scale_px(6, dpi), scale_px(8, dpi)] {
+        for radius in radii {
             let _ = Arc(
                 hdc,
                 cx - radius,
                 cy - radius,
                 cx + radius + 1,
                 cy + radius + 1,
-                cx + radius,
-                cy,
                 cx - radius,
+                cy,
+                cx + radius,
                 cy,
             );
         }
         SelectObject(hdc, old_brush);
         SelectObject(hdc, old_pen);
         let _ = DeleteObject(pen.into());
+        let dot = CreateSolidBrush(COLORREF(color));
+        let null_pen = GetStockObject(NULL_PEN);
+        let old_dot = SelectObject(hdc, dot.into());
+        let old_dot_pen = SelectObject(hdc, null_pen);
+        let _ = Ellipse(
+            hdc,
+            cx - stroke,
+            cy - stroke,
+            cx + stroke + 1,
+            cy + stroke + 1,
+        );
+        SelectObject(hdc, old_dot);
+        SelectObject(hdc, old_dot_pen);
+        let _ = DeleteObject(dot.into());
     }
 }
 
