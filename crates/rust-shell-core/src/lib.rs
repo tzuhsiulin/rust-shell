@@ -8,6 +8,7 @@ pub mod effects;
 pub mod history;
 pub mod layout;
 pub mod liveness;
+pub mod monitors;
 pub mod paths;
 pub mod perf;
 pub mod scene;
@@ -23,6 +24,7 @@ pub use history::{
 };
 pub use layout::{scale_px, TaskbarLayout};
 pub use liveness::{judge_liveness, Liveness, LivenessSample};
+pub use monitors::{place_all, place_bottom_taskbar, MonitorGeom, TaskbarPlacement};
 pub use paths::{guard_log_dir, install_dir, DISABLE_MARKER_NAME};
 pub use perf::{COLD_START_BUDGET_MS, FILTER_10K_BUDGET_US, IDLE_WORKING_SET_BUDGET};
 pub use scene::{active_pip, start_scene, taskbar_scene, Rect, StartScene, TaskbarScene};

@@ -41,6 +41,7 @@ struct AppState {
     dev: bool,
     desktop: isize,
     taskbar: isize,
+    taskbars: Vec<isize>,
     start: isize,
     start_edit: isize,
     windows: Vec<TaskWindow>,
@@ -48,7 +49,7 @@ struct AppState {
     start_visible: Vec<usize>,
     start_query: String,
     start_focus: StartFocus,
-    taskbar_hits: Vec<(RECT, HitTarget)>,
+    taskbar_hits: Vec<(isize, RECT, HitTarget)>,
     start_hits: Vec<(RECT, HitTarget)>,
     hover: Option<HitTarget>,
     pressed: Option<HitTarget>,
@@ -93,16 +94,20 @@ pub fn run(dev: bool) -> windows::core::Result<()> {
     } else {
         desktop::create(theme)?
     };
-    let taskbar_hwnd = taskbar::create(theme)?;
-    if let Err(error) = effects.attach_functional_window(taskbar_hwnd.0 as isize) {
-        eprintln!("composition attach failed: {error}");
+    let taskbar_hwnds = taskbar::create_all(theme)?;
+    for hwnd in &taskbar_hwnds {
+        if let Err(error) = effects.attach_functional_window(hwnd.0 as isize) {
+            eprintln!("composition attach failed: {error}");
+        }
     }
+    let taskbar_hwnd = taskbar_hwnds[0];
 
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         state.dev = dev;
         state.desktop = desktop_hwnd.0 as isize;
         state.taskbar = taskbar_hwnd.0 as isize;
+        state.taskbars = taskbar_hwnds.iter().map(|hwnd| hwnd.0 as isize).collect();
         state.start_items = enumerate_start_menu();
         state.effects = Some(effects);
     });
@@ -137,17 +142,25 @@ pub fn paint_taskbar(hwnd: HWND) {
             hover: state.hover.clone(),
             pressed: state.pressed.clone(),
         };
-        state.taskbar_hits = gdi_paint_taskbar(hwnd, &paint);
+        let hits = gdi_paint_taskbar(hwnd, &paint);
+        state
+            .taskbar_hits
+            .retain(|(bar, _, _)| *bar != hwnd.0 as isize);
+        state.taskbar_hits.extend(
+            hits.into_iter()
+                .map(|(rect, target)| (hwnd.0 as isize, rect, target)),
+        );
     });
 }
 
 pub fn refresh_taskbar() {
     STATE.with(|state| {
         let mut state = state.borrow_mut();
-        let shell = [state.desktop, state.taskbar, state.start];
+        let mut shell = vec![state.desktop, state.start];
+        shell.extend(state.taskbars.iter().copied());
         state.windows = enumerate_task_windows(&shell);
-        if state.taskbar != 0 {
-            let hwnd = HWND(state.taskbar as *mut _);
+        for bar in state.taskbars.clone() {
+            let hwnd = HWND(bar as *mut _);
             taskbar::position_appbar(hwnd);
             invalidate(hwnd);
         }
@@ -162,8 +175,8 @@ pub fn refresh_clock() {
             return;
         }
         state.clock = next;
-        if state.taskbar != 0 {
-            invalidate(HWND(state.taskbar as *mut _));
+        for bar in state.taskbars.clone() {
+            invalidate(HWND(bar as *mut _));
         }
     });
 }
@@ -174,8 +187,8 @@ pub fn taskbar_hover(hwnd: HWND, x: i32, y: i32) {
         let next = state
             .taskbar_hits
             .iter()
-            .find(|(rect, _)| hit(*rect, x, y))
-            .map(|(_, target)| target.clone());
+            .find(|(bar, rect, _)| *bar == hwnd.0 as isize && hit(*rect, x, y))
+            .map(|(_, _, target)| target.clone());
         if next != state.hover {
             state.hover = next;
             invalidate(hwnd);
@@ -189,8 +202,8 @@ pub fn taskbar_hover_clear() {
         let mut state = state.borrow_mut();
         if state.hover.is_some() {
             state.hover = None;
-            if state.taskbar != 0 {
-                invalidate(HWND(state.taskbar as *mut _));
+            for bar in state.taskbars.clone() {
+                invalidate(HWND(bar as *mut _));
             }
         }
     });
@@ -225,21 +238,21 @@ pub fn taskbar_press(hwnd: HWND, x: i32, y: i32) {
         state.pressed = state
             .taskbar_hits
             .iter()
-            .find(|(rect, _)| hit(*rect, x, y))
-            .map(|(_, target)| target.clone());
+            .find(|(bar, rect, _)| *bar == hwnd.0 as isize && hit(*rect, x, y))
+            .map(|(_, _, target)| target.clone());
         invalidate(hwnd);
     });
 }
 
-pub fn taskbar_click(x: i32, y: i32) {
+pub fn taskbar_click(hwnd: HWND, x: i32, y: i32) {
     let target = STATE.with(|state| {
         let mut state = state.borrow_mut();
         state.pressed = None;
         state
             .taskbar_hits
             .iter()
-            .find(|(rect, _)| hit(*rect, x, y))
-            .map(|(_, target)| target.clone())
+            .find(|(bar, rect, _)| *bar == hwnd.0 as isize && hit(*rect, x, y))
+            .map(|(_, _, target)| target.clone())
     });
     match target {
         Some(HitTarget::Start) => toggle_start(),

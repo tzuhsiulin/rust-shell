@@ -1,14 +1,16 @@
-use crate::dpi::dpi_for_window;
+use crate::dpi::dpi_for_monitor;
 use crate::ime::taskbar_ex_style;
 use crate::theme::{apply_fluent_chrome, Theme};
 use rust_shell_core::{
-    shell_hook_needs_window_refresh, win_event_needs_window_refresh, TaskbarLayout,
+    place_bottom_taskbar, shell_hook_needs_window_refresh, win_event_needs_window_refresh,
+    MonitorGeom,
 };
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HMONITOR, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::{
@@ -50,7 +52,23 @@ pub fn register() -> windows::core::Result<()> {
     Ok(())
 }
 
-pub fn create(theme: Theme) -> windows::core::Result<HWND> {
+pub fn create_all(theme: Theme) -> windows::core::Result<Vec<HWND>> {
+    let monitors = enumerate_monitors();
+    let mut hwnds = Vec::new();
+    for (index, monitor) in monitors.iter().enumerate() {
+        hwnds.push(create_on_monitor(theme, *monitor, index == 0)?);
+    }
+    if hwnds.is_empty() {
+        return Err(crate::win::last_error());
+    }
+    Ok(hwnds)
+}
+
+fn create_on_monitor(
+    theme: Theme,
+    monitor: HMONITOR,
+    primary_bar: bool,
+) -> windows::core::Result<HWND> {
     unsafe {
         let instance = crate::win::module_instance()?;
         let hwnd = CreateWindowExW(
@@ -69,11 +87,13 @@ pub fn create(theme: Theme) -> windows::core::Result<HWND> {
         )?;
         apply_fluent_chrome(hwnd, theme.dark);
         crate::theme::apply_backdrop(hwnd, crate::theme::Backdrop::MicaLike);
-        register_appbar(hwnd);
-        if !RegisterShellHookWindow(hwnd).as_bool() {
+        register_appbar(hwnd, monitor);
+        if primary_bar && !RegisterShellHookWindow(hwnd).as_bool() {
             return Err(crate::win::last_error());
         }
-        install_win_event_hook();
+        if primary_bar {
+            install_win_event_hook();
+        }
         if SetTimer(Some(hwnd), TIMER_CLOCK, 30_000, None) == 0 {
             return Err(crate::win::last_error());
         }
@@ -91,36 +111,33 @@ pub fn unregister_appbar(hwnd: HWND) {
     }
 }
 
-fn register_appbar(hwnd: HWND) {
+fn register_appbar(hwnd: HWND, monitor: HMONITOR) {
     let mut data = appbar_data(hwnd);
     unsafe {
         SHAppBarMessage(ABM_NEW, &mut data);
     }
-    position_appbar(hwnd);
+    position_appbar_on(hwnd, monitor);
 }
 
 pub fn position_appbar(hwnd: HWND) {
-    let dpi = dpi_for_window(hwnd);
-    let layout = TaskbarLayout::for_dpi(dpi);
-    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY) };
-    let mut info = MONITORINFO {
-        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    unsafe {
-        let _ = GetMonitorInfoW(monitor, &mut info);
-    }
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    position_appbar_on(hwnd, monitor);
+}
+
+fn position_appbar_on(hwnd: HWND, monitor: HMONITOR) {
+    let geom = monitor_geom(monitor);
+    let placed = place_bottom_taskbar(geom);
     let mut data = appbar_data(hwnd);
     data.uEdge = ABE_BOTTOM;
     data.rc = RECT {
-        left: info.rcMonitor.left,
-        top: info.rcMonitor.bottom - layout.height,
-        right: info.rcMonitor.right,
-        bottom: info.rcMonitor.bottom,
+        left: placed.bar.left,
+        top: placed.bar.top,
+        right: placed.bar.right,
+        bottom: placed.bar.bottom,
     };
     unsafe {
         SHAppBarMessage(ABM_QUERYPOS, &mut data);
-        data.rc.top = data.rc.bottom - layout.height;
+        data.rc.top = data.rc.bottom - placed.bar.height();
         SHAppBarMessage(ABM_SETPOS, &mut data);
         let _ = windows::Win32::UI::WindowsAndMessaging::MoveWindow(
             hwnd,
@@ -130,6 +147,48 @@ pub fn position_appbar(hwnd: HWND) {
             data.rc.bottom - data.rc.top,
             true,
         );
+    }
+}
+
+fn enumerate_monitors() -> Vec<HMONITOR> {
+    let mut monitors = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            None,
+            None,
+            Some(enum_monitor),
+            LPARAM(&mut monitors as *mut Vec<HMONITOR> as isize),
+        );
+    }
+    monitors
+}
+
+unsafe extern "system" fn enum_monitor(
+    monitor: HMONITOR,
+    _hdc: windows::Win32::Graphics::Gdi::HDC,
+    _rect: *mut RECT,
+    lparam: LPARAM,
+) -> windows::core::BOOL {
+    let monitors = &mut *(lparam.0 as *mut Vec<HMONITOR>);
+    monitors.push(monitor);
+    windows::Win32::Foundation::TRUE
+}
+
+fn monitor_geom(monitor: HMONITOR) -> MonitorGeom {
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        let _ = GetMonitorInfoW(monitor, &mut info);
+    }
+    MonitorGeom {
+        left: info.rcMonitor.left,
+        top: info.rcMonitor.top,
+        right: info.rcMonitor.right,
+        bottom: info.rcMonitor.bottom,
+        dpi: dpi_for_monitor(monitor),
+        primary: info.dwFlags & windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY != 0,
     }
 }
 
@@ -227,7 +286,7 @@ unsafe extern "system" fn wnd_proc(
         WM_LBUTTONUP => {
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
-            crate::app::taskbar_click(x, y);
+            crate::app::taskbar_click(hwnd, x, y);
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
