@@ -10,6 +10,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -22,4 +24,10 @@ jobs:
       - name: Release build
         run: cargo build --workspace --release --locked
       - name: Perf budgets
-        run: powershell -File scripts/ci-windows-perf.ps1
+        run: powershell -File scripts/ci-windows-perf.ps1 -Runs 5 -Label current
+      - name: Measure PR 21 cold start
+        shell: pwsh
+        run: |
+          git worktree add --detach "$env:RUNNER_TEMP\pr21" fee46164895cdc686d08256a7d45c49cbae3be35
+          cargo build --workspace --release --locked --manifest-path "$env:RUNNER_TEMP\pr21\Cargo.toml" --target-dir "$env:RUNNER_TEMP\pr21-target"
+          powershell -File scripts/ci-windows-perf.ps1 -Exe "$env:RUNNER_TEMP\pr21-target\release\rust-shell.exe" -Runs 5 -Label pr21
