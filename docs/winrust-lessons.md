@@ -37,7 +37,7 @@
 | [#1134](https://github.com/HuhDept/WinRust/issues/1134) | 中文輸入看不到候選詞 | 與 #1120 同一組 IME 規則 | 與 #1120 同一輪 VM 輸入檢查 | pending-vm |
 | [#1744](https://github.com/HuhDept/WinRust/issues/1744) | 開始功能表搜尋框無法輸入 | MVP 開始功能表先列捷徑，不做自繪搜尋框。之後若加搜尋，必須能取得鍵盤焦點 | VM 打開開始功能表後確認沒有搶走其他程式的輸入 | pending-vm |
 | [#3860](https://github.com/HuhDept/WinRust/issues/3860) | 開始功能表圖示要好幾秒才出現 | MVP 先顯示捷徑名稱，不在 UI 執行緒同步抓圖示 | VM 打開開始功能表，名稱應立即出現 | pending-vm |
-| [#3893](https://github.com/HuhDept/WinRust/issues/3893) | rs-shell 用 sleep 輪詢 | guard 以 `Child::wait` 等待程序結束 | 閱讀 `crates/rust-shell-guard/src/main.rs`。工作列仍保留 1 秒 timer 當 shell hook 後援，這是 MVP 規格要求 | host |
+| [#3893](https://github.com/HuhDept/WinRust/issues/3893) | rs-shell 用 sleep 輪詢 | guard 以 `Child::wait` 等待程序結束。工作列用 `RegisterShellHookWindow` 與 `SetWinEventHook` 重建清單，時鐘用 30 秒 timer，不再每秒重掃視窗 | `shell_events` 單元測試。閱讀 `crates/rust-shell/src/taskbar.rs` | host |
 | [#4237](https://github.com/HuhDept/WinRust/issues/4237) | 閒置後桌面變黑 | 桌面視窗保持可見並畫不透明內容層 | VM 登入後截圖，確認不是黑畫面 | pending-vm |
 | [#4604](https://github.com/HuhDept/WinRust/issues/4604) | Win+D 失效且桌面變黑 | 不攔截 Win+D。桌面在最底層 | VM 按 Win+D 後截圖 | pending-vm |
 | [#4000](https://github.com/HuhDept/WinRust/issues/4000) | 桌面變黑 | 同 #4237 | 同 #4237 | pending-vm |
@@ -93,3 +93,7 @@
 ## 這個骨架 PR 碰到的項目
 
 #4162、#1120、#4605、#4059、#1232、#3770、#2094、#4025、#3852、#1134、#1744、#3860、#3893、#4237、#4604、#4000、#4538、#4464、#1171、#4163、#3945、#4561、#299、#338、#1011、#3515、#3672、#898、#819、#3783、#294、#1044、#1394、#4396、#4609、#4001、#4218、#4385、#257、#275、#425、#2644、#2422、#1337、#1914、#1296、#1424、#2326、#2950、#3559、#38、#1071、#2913、#4564、#4014、#2455。
+
+## 工作列與視窗清單 PR 碰到的項目
+
+#3893、#4059、#2950、#4605。視窗清單排除 cloaked、tool window、owned、`WS_EX_NOACTIVATE` 與非根視窗。重新整理改由 shell hook 與 WinEvent 觸發。

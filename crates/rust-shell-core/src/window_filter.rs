@@ -8,20 +8,26 @@ pub struct WindowSnapshot {
     pub app_window: bool,
     pub owned: bool,
     pub cloaked: bool,
+    pub no_activate: bool,
+    pub is_root: bool,
     pub title_len: usize,
     pub is_shell_window: bool,
 }
 
 /// Whether a window should appear as a taskbar button.
 ///
-/// Tool windows, owned popups, DWM-cloaked windows, untitled windows, and the
-/// shell's own windows are excluded. `WS_EX_APPWINDOW` keeps a tool window if
-/// the app asked to appear on the taskbar.
+/// Tool windows, owned popups, DWM-cloaked windows, untitled windows,
+/// `WS_EX_NOACTIVATE` windows, child windows, and the shell's own windows are
+/// excluded. `WS_EX_APPWINDOW` keeps a tool window if the app asked to appear
+/// on the taskbar.
 pub fn is_taskbar_window(window: WindowSnapshot) -> bool {
-    if !window.visible || window.cloaked || window.is_shell_window {
+    if !window.visible || window.cloaked || window.is_shell_window || !window.is_root {
         return false;
     }
     if window.title_len == 0 {
+        return false;
+    }
+    if window.no_activate && !window.app_window {
         return false;
     }
     if window.owned && !window.app_window {
@@ -44,6 +50,8 @@ mod tests {
             app_window: false,
             owned: false,
             cloaked: false,
+            no_activate: false,
+            is_root: true,
             title_len: 4,
             is_shell_window: false,
         }
@@ -77,6 +85,29 @@ mod tests {
     fn appwindow_overrides_toolwindow() {
         let mut window = base();
         window.tool_window = true;
+        window.app_window = true;
+        assert!(is_taskbar_window(window));
+    }
+
+    #[test]
+    fn skips_noactivate_child_and_untitled_windows() {
+        let mut no_activate = base();
+        no_activate.no_activate = true;
+        assert!(!is_taskbar_window(no_activate));
+
+        let mut child = base();
+        child.is_root = false;
+        assert!(!is_taskbar_window(child));
+
+        let mut untitled = base();
+        untitled.title_len = 0;
+        assert!(!is_taskbar_window(untitled));
+    }
+
+    #[test]
+    fn appwindow_keeps_noactivate_window() {
+        let mut window = base();
+        window.no_activate = true;
         window.app_window = true;
         assert!(is_taskbar_window(window));
     }

@@ -1,0 +1,113 @@
+//! Fluent 2 spacing, type, and color tokens used by the shell UI.
+//!
+//! Sizes are 96-DPI pixels. Callers scale with [`crate::scale_px`].
+
+use crate::scale_px;
+
+/// 4-pixel spacing grid.
+pub const SPACE_1: i32 = 4;
+pub const SPACE_2: i32 = 8;
+pub const SPACE_3: i32 = 12;
+pub const SPACE_4: i32 = 16;
+
+/// Control and overlay corner radii.
+pub const RADIUS_CONTROL: i32 = 4;
+pub const RADIUS_OVERLAY: i32 = 8;
+
+/// Type ramp at 96 DPI.
+pub const TYPE_CAPTION: i32 = 12;
+pub const TYPE_BODY: i32 = 14;
+
+/// Taskbar metrics at 96 DPI.
+pub const TASKBAR_HEIGHT: i32 = 48;
+pub const TASKBAR_BUTTON: i32 = 40;
+pub const TASKBAR_START_WIDTH: i32 = 72;
+pub const TASKBAR_WINDOW_WIDTH: i32 = 128;
+pub const TASKBAR_CLOCK_WIDTH: i32 = 88;
+pub const ACTIVE_PIP_WIDTH: i32 = 16;
+pub const ACTIVE_PIP_HEIGHT: i32 = 3;
+
+/// COLORREF-style 0x00BBGGRR colors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Palette {
+    pub dark: bool,
+    pub background: u32,
+    pub foreground: u32,
+    pub accent: u32,
+    pub muted: u32,
+    pub hover: u32,
+    pub pressed: u32,
+    pub subtle: u32,
+}
+
+impl Palette {
+    pub fn light() -> Self {
+        Self {
+            dark: false,
+            background: rgb(243, 243, 243),
+            foreground: rgb(26, 26, 26),
+            accent: rgb(0, 95, 184),
+            muted: rgb(229, 229, 229),
+            hover: rgb(218, 218, 218),
+            pressed: rgb(204, 204, 204),
+            subtle: rgb(96, 96, 96),
+        }
+    }
+
+    pub fn dark() -> Self {
+        Self {
+            dark: true,
+            background: rgb(32, 32, 32),
+            foreground: rgb(243, 243, 243),
+            accent: rgb(96, 165, 250),
+            muted: rgb(45, 45, 45),
+            hover: rgb(62, 62, 62),
+            pressed: rgb(72, 72, 72),
+            subtle: rgb(180, 180, 180),
+        }
+    }
+
+    pub fn current(dark: bool) -> Self {
+        if dark {
+            Self::dark()
+        } else {
+            Self::light()
+        }
+    }
+}
+
+pub fn rgb(r: u8, g: u8, b: u8) -> u32 {
+    (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
+}
+
+pub fn scaled_radius(dpi: u32) -> i32 {
+    scale_px(RADIUS_CONTROL, dpi)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spacing_follows_the_four_pixel_grid() {
+        for value in [
+            SPACE_1,
+            SPACE_2,
+            SPACE_3,
+            SPACE_4,
+            TASKBAR_HEIGHT,
+            TASKBAR_BUTTON,
+        ] {
+            assert_eq!(value % 4, 0);
+        }
+    }
+
+    #[test]
+    fn light_and_dark_keep_readable_contrast_tokens() {
+        let light = Palette::light();
+        let dark = Palette::dark();
+        assert_ne!(light.background, light.foreground);
+        assert_ne!(dark.background, dark.foreground);
+        assert_ne!(light.accent, dark.accent);
+    }
+}

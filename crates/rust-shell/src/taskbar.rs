@@ -1,30 +1,40 @@
 use crate::dpi::dpi_for_window;
 use crate::ime::taskbar_ex_style;
 use crate::theme::{apply_fluent_chrome, Theme};
-use rust_shell_core::TaskbarLayout;
+use rust_shell_core::{
+    shell_hook_needs_window_refresh, win_event_needs_window_refresh, TaskbarLayout,
+};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::{
-    SHAppBarMessage, ABE_BOTTOM, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA,
+    SHAppBarMessage, ABE_BOTTOM, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABN_FULLSCREENAPP,
+    ABN_POSCHANGED, ABN_WINDOWARRANGE, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, LoadCursorW, RegisterClassW, RegisterShellHookWindow,
-    RegisterWindowMessageW, SetTimer, ShowWindow, HMENU, IDC_ARROW, SW_SHOWNOACTIVATE, WM_APP,
-    WM_DESTROY, WM_LBUTTONUP, WM_PAINT, WM_TIMER, WNDCLASSW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, KillTimer, LoadCursorW,
+    RegisterClassW, RegisterShellHookWindow, RegisterWindowMessageW, SetTimer, ShowWindow, HMENU,
+    IDC_ARROW, SW_SHOWNOACTIVATE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_PAINT, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_POPUP,
 };
 
-pub const CLASS_NAME: windows::core::PCWSTR = w!("RustShellTaskbar");
-pub const TIMER_REFRESH: usize = 1;
-pub const WM_SHELLHOOK: u32 = WM_APP + 1;
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
-static mut SHELLHOOK_MSG: u32 = 0;
+pub const CLASS_NAME: windows::core::PCWSTR = w!("RustShellTaskbar");
+pub const TIMER_CLOCK: usize = 1;
+pub const WM_APPBAR: u32 = WM_APP + 2;
+
+static SHELLHOOK_MSG: AtomicU32 = AtomicU32::new(0);
+static WIN_EVENT_HOOK: AtomicIsize = AtomicIsize::new(0);
 
 pub fn register() -> windows::core::Result<()> {
     unsafe {
-        SHELLHOOK_MSG = RegisterWindowMessageW(w!("SHELLHOOK"));
+        SHELLHOOK_MSG.store(RegisterWindowMessageW(w!("SHELLHOOK")), Ordering::SeqCst);
         let instance = crate::win::module_instance()?;
         let class = WNDCLASSW {
             lpfnWndProc: Some(wnd_proc),
@@ -63,12 +73,13 @@ pub fn create(theme: Theme) -> windows::core::Result<HWND> {
         if !RegisterShellHookWindow(hwnd).as_bool() {
             return Err(crate::win::last_error());
         }
-        if SetTimer(Some(hwnd), TIMER_REFRESH, 1000, None) == 0 {
+        install_win_event_hook();
+        if SetTimer(Some(hwnd), TIMER_CLOCK, 30_000, None) == 0 {
             return Err(crate::win::last_error());
         }
-        if !ShowWindow(hwnd, SW_SHOWNOACTIVATE).as_bool() {
-            return Err(crate::win::last_error());
-        }
+        // ShowWindow returns the previous visibility, not success. A new window
+        // is hidden, so FALSE is the expected result here.
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         Ok(hwnd)
     }
 }
@@ -126,8 +137,49 @@ fn appbar_data(hwnd: HWND) -> APPBARDATA {
     APPBARDATA {
         cbSize: std::mem::size_of::<APPBARDATA>() as u32,
         hWnd: hwnd,
-        uCallbackMessage: WM_SHELLHOOK,
+        uCallbackMessage: WM_APPBAR,
         ..Default::default()
+    }
+}
+
+fn install_win_event_hook() {
+    unsafe {
+        let hook = SetWinEventHook(
+            0x0003,
+            0x8018,
+            None,
+            Some(win_event_proc),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        );
+        WIN_EVENT_HOOK.store(hook.0 as isize, Ordering::SeqCst);
+    }
+}
+
+fn remove_win_event_hook() {
+    unsafe {
+        let bits = WIN_EVENT_HOOK.swap(0, Ordering::SeqCst);
+        if bits != 0 {
+            let hook = HWINEVENTHOOK(bits as *mut _);
+            if !hook.is_invalid() {
+                let _ = UnhookWinEvent(hook);
+            }
+        }
+    }
+}
+
+unsafe extern "system" fn win_event_proc(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    _hwnd: HWND,
+    id_object: i32,
+    _id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if win_event_needs_window_refresh(event, id_object) {
+        crate::app::refresh_taskbar();
     }
 }
 
@@ -137,8 +189,11 @@ unsafe extern "system" fn wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if msg == SHELLHOOK_MSG && SHELLHOOK_MSG != 0 {
-        crate::app::refresh_taskbar();
+    let shellhook = SHELLHOOK_MSG.load(Ordering::SeqCst);
+    if msg == shellhook && shellhook != 0 {
+        if shell_hook_needs_window_refresh(wparam.0 as u32) {
+            crate::app::refresh_taskbar();
+        }
         return LRESULT(0);
     }
     match msg {
@@ -146,14 +201,43 @@ unsafe extern "system" fn wnd_proc(
             crate::app::paint_taskbar(hwnd);
             LRESULT(0)
         }
+        WM_APPBAR => {
+            match wparam.0 as u32 {
+                ABN_POSCHANGED | ABN_FULLSCREENAPP | ABN_WINDOWARRANGE => {
+                    crate::app::refresh_taskbar();
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
         WM_TIMER => {
+            crate::app::refresh_clock();
+            LRESULT(0)
+        }
+        WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
             crate::app::refresh_taskbar();
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            crate::app::taskbar_press(hwnd, x, y);
             LRESULT(0)
         }
         WM_LBUTTONUP => {
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
             crate::app::taskbar_click(x, y);
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            crate::app::taskbar_hover(hwnd, x, y);
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            crate::app::taskbar_hover_clear();
             LRESULT(0)
         }
         windows::Win32::UI::WindowsAndMessaging::WM_KEYDOWN => {
@@ -164,6 +248,9 @@ unsafe extern "system" fn wnd_proc(
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_DESTROY => {
+            let _ = KillTimer(Some(hwnd), TIMER_CLOCK);
+            let _ = DeregisterShellHookWindow(hwnd);
+            remove_win_event_hook();
             unregister_appbar(hwnd);
             LRESULT(0)
         }

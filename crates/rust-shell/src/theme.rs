@@ -1,9 +1,9 @@
-use rust_shell_core::EffectSettings;
+use rust_shell_core::{EffectSettings, Palette};
 use windows::core::w;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW, DWMWCP_ROUND,
+    DwmSetWindowAttribute, DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     DWM_SYSTEMBACKDROP_TYPE, DWM_WINDOW_CORNER_PREFERENCE,
 };
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
@@ -18,27 +18,24 @@ pub struct Theme {
     pub foreground: u32,
     pub accent: u32,
     pub muted: u32,
+    pub hover: u32,
+    pub pressed: u32,
 }
 
 impl Theme {
     pub fn current() -> Self {
-        let dark = !apps_use_light_theme();
-        if dark {
-            Self {
-                dark,
-                background: rgb(32, 32, 32),
-                foreground: rgb(243, 243, 243),
-                accent: rgb(96, 165, 250),
-                muted: rgb(45, 45, 45),
-            }
-        } else {
-            Self {
-                dark,
-                background: rgb(243, 243, 243),
-                foreground: rgb(26, 26, 26),
-                accent: rgb(0, 95, 184),
-                muted: rgb(229, 229, 229),
-            }
+        Self::from_palette(Palette::current(!apps_use_light_theme()))
+    }
+
+    pub fn from_palette(palette: Palette) -> Self {
+        Self {
+            dark: palette.dark,
+            background: palette.background,
+            foreground: palette.foreground,
+            accent: palette.accent,
+            muted: palette.muted,
+            hover: palette.hover,
+            pressed: palette.pressed,
         }
     }
 }

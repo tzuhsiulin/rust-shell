@@ -40,6 +40,9 @@ struct AppState {
     start_items: Vec<StartItem>,
     taskbar_hits: Vec<(RECT, HitTarget)>,
     start_hits: Vec<(RECT, HitTarget)>,
+    hover: Option<HitTarget>,
+    pressed: Option<HitTarget>,
+    clock: String,
     effects: Option<ShellEffects>,
 }
 
@@ -47,7 +50,11 @@ pub fn run(dev: bool) -> windows::core::Result<()> {
     if !dev {
         detach_console_and_sanitize_stdio();
     }
-    crate::runtime::refuse_if_elevated().map_err(|e| windows::core::Error::new(windows::core::HRESULT(0x80004005u32 as i32), e))?;
+    if !dev {
+        crate::runtime::refuse_if_elevated().map_err(|e| {
+            windows::core::Error::new(windows::core::HRESULT(0x80004005u32 as i32), e)
+        })?;
+    }
     let _mutex = crate::runtime::claim_single_instance()?;
     if !dev {
         crate::runtime::start_shell_app_runtime();
@@ -105,11 +112,16 @@ pub fn paint_taskbar(hwnd: HWND) {
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         let dpi = dpi_for_window(hwnd);
+        if state.clock.is_empty() {
+            state.clock = clock_text();
+        }
         let paint = TaskbarPaint {
             layout: TaskbarLayout::for_dpi(dpi),
             theme: Theme::current(),
             windows: &state.windows,
-            clock: &clock_text(),
+            clock: &state.clock,
+            hover: state.hover.clone(),
+            pressed: state.pressed.clone(),
         };
         state.taskbar_hits = gdi_paint_taskbar(hwnd, &paint);
     });
@@ -123,19 +135,92 @@ pub fn refresh_taskbar() {
         if state.taskbar != 0 {
             let hwnd = HWND(state.taskbar as *mut _);
             taskbar::position_appbar(hwnd);
-            unsafe {
-                if !windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, true).as_bool()
-                {
-                    eprintln!("InvalidateRect failed");
-                }
+            invalidate(hwnd);
+        }
+    });
+}
+
+pub fn refresh_clock() {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let next = clock_text();
+        if next == state.clock {
+            return;
+        }
+        state.clock = next;
+        if state.taskbar != 0 {
+            invalidate(HWND(state.taskbar as *mut _));
+        }
+    });
+}
+
+pub fn taskbar_hover(hwnd: HWND, x: i32, y: i32) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let next = state
+            .taskbar_hits
+            .iter()
+            .find(|(rect, _)| hit(*rect, x, y))
+            .map(|(_, target)| target.clone());
+        if next != state.hover {
+            state.hover = next;
+            invalidate(hwnd);
+        }
+    });
+    track_mouse_leave(hwnd);
+}
+
+pub fn taskbar_hover_clear() {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.hover.is_some() {
+            state.hover = None;
+            if state.taskbar != 0 {
+                invalidate(HWND(state.taskbar as *mut _));
             }
         }
     });
 }
 
+fn invalidate(hwnd: HWND) {
+    unsafe {
+        if !windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, true).as_bool() {
+            eprintln!("InvalidateRect failed");
+        }
+    }
+}
+
+fn track_mouse_leave(hwnd: HWND) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    };
+    let mut track = TRACKMOUSEEVENT {
+        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    unsafe {
+        let _ = TrackMouseEvent(&mut track);
+    }
+}
+
+pub fn taskbar_press(hwnd: HWND, x: i32, y: i32) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        state.pressed = state
+            .taskbar_hits
+            .iter()
+            .find(|(rect, _)| hit(*rect, x, y))
+            .map(|(_, target)| target.clone());
+        invalidate(hwnd);
+    });
+}
+
 pub fn taskbar_click(x: i32, y: i32) {
     let target = STATE.with(|state| {
-        let state = state.borrow();
+        let mut state = state.borrow_mut();
+        state.pressed = None;
         state
             .taskbar_hits
             .iter()

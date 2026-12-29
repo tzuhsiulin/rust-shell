@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Render host previews of the taskbar from dump_scene JSON.
+
+This is the cloud screenshot lever. It uses the same layout math as GDI.
+Windows CI can replace these with PrintWindow captures later.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+ROOT = Path(__file__).resolve().parents[1]
+FONT_CANDIDATES = [
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+]
+
+
+def colorref(value: int) -> tuple[int, int, int]:
+    return (value & 255, (value >> 8) & 255, (value >> 16) & 255)
+
+
+def font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    for path in FONT_CANDIDATES:
+        if Path(path).exists():
+            return ImageFont.truetype(path, size)
+    return ImageFont.load_default()
+
+
+def dump_scene(width: int, dpi: int, windows: int, dark: bool) -> dict:
+    cmd = [
+        "cargo",
+        "run",
+        "-q",
+        "-p",
+        "rust-shell-core",
+        "--example",
+        "dump_scene",
+        "--",
+        str(width),
+        str(dpi),
+        str(windows),
+        "dark" if dark else "light",
+    ]
+    raw = subprocess.check_output(cmd, cwd=ROOT, text=True)
+    return json.loads(raw)
+
+
+def rounded(draw: ImageDraw.ImageDraw, rect: dict, fill: tuple[int, int, int], radius: int) -> None:
+    draw.rounded_rectangle(
+        [rect["left"], rect["top"], rect["right"] - 1, rect["bottom"] - 1],
+        radius=radius,
+        fill=fill,
+    )
+
+
+def render(scene: dict, titles: list[str], hover: str | None, out: Path) -> None:
+    scale = scene["dpi"] / 96
+    image = Image.new("RGB", (scene["width"], scene["height"]), colorref(scene["background"]))
+    draw = ImageDraw.Draw(image)
+    body = font(max(12, int(14 * scale)))
+    radius = max(3, int(4 * scale))
+    start_fill = scene["hover"] if hover == "start" else scene["muted"]
+    rounded(draw, scene["start"], colorref(start_fill), radius)
+    draw.text(
+        (
+            (scene["start"]["left"] + scene["start"]["right"]) / 2,
+            (scene["start"]["top"] + scene["start"]["bottom"]) / 2,
+        ),
+        "開始",
+        fill=colorref(scene["foreground"]),
+        font=body,
+        anchor="mm",
+    )
+    for index, rect in enumerate(scene["windows"]):
+        title = titles[index] if index < len(titles) else f"Window {index + 1}"
+        hovered = hover == f"window-{index}"
+        fill = scene["hover"] if hovered else scene["muted"]
+        rounded(draw, rect, colorref(fill), radius)
+        draw.text(
+            (rect["left"] + int(8 * scale), (rect["top"] + rect["bottom"]) / 2),
+            title,
+            fill=colorref(scene["foreground"]),
+            font=body,
+            anchor="lm",
+        )
+    if scene.get("pip"):
+        pip = scene["pip"]
+        draw.rounded_rectangle(
+            [pip["left"], pip["top"], pip["right"] - 1, pip["bottom"] - 1],
+            radius=max(1, int(2 * scale)),
+            fill=colorref(scene["accent"]),
+        )
+    clock = scene["clock"]
+    draw.text(
+        ((clock["left"] + clock["right"]) / 2, (clock["top"] + clock["bottom"]) / 2),
+        "17:08",
+        fill=colorref(scene["foreground"]),
+        font=body,
+        anchor="mm",
+    )
+    desktop = Image.new("RGB", (scene["width"], scene["height"] + int(220 * scale)), (18, 18, 20) if scene["dark"] else (232, 236, 240))
+    desktop.paste(image, (0, desktop.height - scene["height"]))
+    desktop.save(out)
+
+
+def main() -> int:
+    out_dir = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "test-results" / "preview")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    titles = ["記事本", "設定", "檔案總管"]
+    shots = [
+        ("taskbar-light-96.png", 1280, 96, False, None),
+        ("taskbar-dark-96.png", 1280, 96, True, None),
+        ("taskbar-light-hover.png", 1280, 96, False, "window-1"),
+        ("taskbar-light-144.png", 1920, 144, False, None),
+        ("taskbar-dark-start-hover.png", 1280, 96, True, "start"),
+    ]
+    for name, width, dpi, dark, hover in shots:
+        scene = dump_scene(width, dpi, len(titles), dark)
+        render(scene, titles, hover, out_dir / name)
+        print(out_dir / name)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

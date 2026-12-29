@@ -61,9 +61,8 @@ pub fn create(theme: Theme) -> windows::core::Result<HWND> {
             cy,
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         )?;
-        if !ShowWindow(hwnd, SW_SHOWNOACTIVATE).as_bool() {
-            return Err(crate::win::last_error());
-        }
+        // ShowWindow returns the previous visibility, not success.
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         Ok(hwnd)
     }
 }

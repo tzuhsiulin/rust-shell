@@ -19,3 +19,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      - name: Release build
+        run: cargo build --workspace --release --locked
+      - name: Perf budgets
+        run: powershell -File scripts/ci-windows-perf.ps1

@@ -1,18 +1,19 @@
 use crate::start_menu::StartItem;
 use crate::theme::{rgb, Theme};
 use crate::window_list::TaskWindow;
-use rust_shell_core::{scale_px, TaskbarLayout};
+use rust_shell_core::{active_pip, scale_px, taskbar_scene, Rect, TaskbarLayout};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
-    SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
-    DEFAULT_CHARSET, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE,
-    FW_NORMAL, HDC, OUT_DEFAULT_PRECIS, PAINTSTRUCT, TRANSPARENT,
+    BeginPaint, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint,
+    FillRect, RoundRect, SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY,
+    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE,
+    DT_VCENTER, FF_DONTCARE, FW_NORMAL, HDC, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID,
+    TRANSPARENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HitTarget {
     Start,
     Window(isize),
@@ -29,6 +30,8 @@ pub struct TaskbarPaint<'a> {
     pub theme: Theme,
     pub windows: &'a [TaskWindow],
     pub clock: &'a str,
+    pub hover: Option<HitTarget>,
+    pub pressed: Option<HitTarget>,
 }
 
 pub fn paint_desktop(hwnd: HWND, theme: Theme) {
@@ -50,48 +53,61 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
         let hdc = BeginPaint(hwnd, &mut ps);
         let mut rect = RECT::default();
         let _ = GetClientRect(hwnd, &mut rect);
-        fill(hdc, &rect, paint.theme.muted);
+        fill(hdc, &rect, paint.theme.background);
         let font = ui_font(paint.layout.dpi);
         let old = SelectObject(hdc, font.into());
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, COLORREF(paint.theme.foreground));
 
-        let mut x = paint.layout.padding;
-        let y = (rect.bottom - paint.layout.button) / 2;
-        let start = RECT {
-            left: x,
-            top: y,
-            right: x + scale_px(72, paint.layout.dpi),
-            bottom: y + paint.layout.button,
+        let scene = taskbar_scene(
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            paint.layout.dpi,
+            paint.windows.len(),
+        );
+        let start = to_win(scene.start);
+        let start_fill = if paint.pressed == Some(HitTarget::Start) {
+            paint.theme.pressed
+        } else if paint.hover == Some(HitTarget::Start) {
+            paint.theme.hover
+        } else {
+            paint.theme.muted
         };
-        fill(hdc, &start, paint.theme.accent);
+        fill_round(hdc, &start, start_fill, paint.layout.dpi);
         draw_label(hdc, start, "開始", true);
         hits.push((start, HitTarget::Start));
-        x = start.right + paint.layout.gap;
 
-        let clock_left = rect.right - paint.layout.padding - paint.layout.clock_width;
-        for window in paint.windows {
-            if x + paint.layout.button + paint.layout.gap > clock_left {
-                break;
+        for (window, slot) in paint.windows.iter().zip(scene.windows.iter()) {
+            let button = to_win(*slot);
+            let hovered = paint.hover == Some(HitTarget::Window(window.hwnd));
+            let pressed = paint.pressed == Some(HitTarget::Window(window.hwnd));
+            fill_round(
+                hdc,
+                &button,
+                if pressed {
+                    paint.theme.pressed
+                } else if hovered {
+                    paint.theme.hover
+                } else {
+                    paint.theme.muted
+                },
+                paint.layout.dpi,
+            );
+            let mut label = button;
+            label.left += scale_px(8, paint.layout.dpi);
+            label.right -= scale_px(8, paint.layout.dpi);
+            draw_label(hdc, label, &window.title, false);
+            if window.active {
+                fill(
+                    hdc,
+                    &to_win(active_pip(*slot, paint.layout.dpi)),
+                    paint.theme.accent,
+                );
             }
-            let button = RECT {
-                left: x,
-                top: y,
-                right: x + scale_px(120, paint.layout.dpi),
-                bottom: y + paint.layout.button,
-            };
-            fill(hdc, &button, paint.theme.background);
-            draw_label(hdc, button, &window.title, false);
             hits.push((button, HitTarget::Window(window.hwnd)));
-            x = button.right + paint.layout.gap;
         }
 
-        let clock = RECT {
-            left: clock_left,
-            top: y,
-            right: rect.right - paint.layout.padding,
-            bottom: y + paint.layout.button,
-        };
+        let clock = to_win(scene.clock);
         draw_label(hdc, clock, paint.clock, true);
         hits.push((clock, HitTarget::Clock));
 
@@ -173,11 +189,43 @@ pub fn paint_start(
     hits
 }
 
+fn to_win(rect: Rect) -> RECT {
+    RECT {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+    }
+}
+
 fn fill(hdc: HDC, rect: &RECT, color: u32) {
     unsafe {
         let brush = CreateSolidBrush(COLORREF(color));
         FillRect(hdc, rect, brush);
         let _ = DeleteObject(brush.into());
+    }
+}
+
+fn fill_round(hdc: HDC, rect: &RECT, color: u32, dpi: u32) {
+    let radius = scale_px(4, dpi);
+    unsafe {
+        let brush = CreateSolidBrush(COLORREF(color));
+        let pen = CreatePen(PS_SOLID, 1, COLORREF(color));
+        let old_brush = SelectObject(hdc, brush.into());
+        let old_pen = SelectObject(hdc, pen.into());
+        let _ = RoundRect(
+            hdc,
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom,
+            radius * 2,
+            radius * 2,
+        );
+        SelectObject(hdc, old_brush);
+        SelectObject(hdc, old_pen);
+        let _ = DeleteObject(brush.into());
+        let _ = DeleteObject(pen.into());
     }
 }
 

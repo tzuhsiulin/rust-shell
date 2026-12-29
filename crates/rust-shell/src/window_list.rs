@@ -3,19 +3,24 @@ use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, TRUE};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindow, GetWindowLongPtrW, GetWindowTextW, IsWindowVisible, GWL_EXSTYLE,
-    GW_OWNER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    EnumWindows, GetAncestor, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW,
+    IsIconic, IsWindowVisible, GA_ROOT, GWL_EXSTYLE, GW_OWNER, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW,
 };
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskWindow {
     pub hwnd: isize,
     pub title: String,
+    pub active: bool,
+    pub minimized: bool,
 }
 
 pub fn enumerate_task_windows(shell_hwnds: &[isize]) -> Vec<TaskWindow> {
+    let foreground = unsafe { GetForegroundWindow() };
     let mut ctx = EnumCtx {
         shell_hwnds: shell_hwnds.to_vec(),
+        foreground: foreground.0 as isize,
         windows: Vec::new(),
     };
     unsafe {
@@ -26,23 +31,25 @@ pub fn enumerate_task_windows(shell_hwnds: &[isize]) -> Vec<TaskWindow> {
 
 struct EnumCtx {
     shell_hwnds: Vec<isize>,
+    foreground: isize,
     windows: Vec<TaskWindow>,
 }
 
 unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let ctx = &mut *(lparam.0 as *mut EnumCtx);
-    if let Some(window) = snapshot(hwnd, &ctx.shell_hwnds) {
+    if let Some(window) = snapshot(hwnd, &ctx.shell_hwnds, ctx.foreground) {
         ctx.windows.push(window);
     }
     TRUE
 }
 
-fn snapshot(hwnd: HWND, shell_hwnds: &[isize]) -> Option<TaskWindow> {
+fn snapshot(hwnd: HWND, shell_hwnds: &[isize], foreground: isize) -> Option<TaskWindow> {
     let visible = unsafe { IsWindowVisible(hwnd) } == TRUE;
     let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
     let owned = unsafe { GetWindow(hwnd, GW_OWNER) }
         .map(|owner| !owner.is_invalid())
         .unwrap_or(false);
+    let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
     let mut title_buf = [0u16; 512];
     let title_len = unsafe { GetWindowTextW(hwnd, &mut title_buf) }.max(0) as usize;
     let title = String::from_utf16_lossy(&title_buf[..title_len]);
@@ -52,6 +59,8 @@ fn snapshot(hwnd: HWND, shell_hwnds: &[isize]) -> Option<TaskWindow> {
         app_window: ex & WS_EX_APPWINDOW.0 != 0,
         owned,
         cloaked: is_cloaked(hwnd),
+        no_activate: ex & WS_EX_NOACTIVATE.0 != 0,
+        is_root: root.0 == hwnd.0,
         title_len,
         is_shell_window: shell_hwnds.contains(&(hwnd.0 as isize)),
     };
@@ -59,6 +68,8 @@ fn snapshot(hwnd: HWND, shell_hwnds: &[isize]) -> Option<TaskWindow> {
         Some(TaskWindow {
             hwnd: hwnd.0 as isize,
             title,
+            active: hwnd.0 as isize == foreground,
+            minimized: unsafe { IsIconic(hwnd) } == TRUE,
         })
     } else {
         None

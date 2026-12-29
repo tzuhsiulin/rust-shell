@@ -25,6 +25,7 @@ guard 用子程序結束狀態與 `Local\rust-shell-single` mutex 判斷存活�
 - 完整 UI Automation provider
 - 高斯模糊效果圖
 - dock 放大、hover glow、開始功能表滑入動畫
+- 工作列用 shell hook 與 WinEvent 更新視窗清單。時鐘 30 秒刷新一次
 - 多螢幕工作列
 - 程式碼簽章
 - 在 VM 取得實機截圖

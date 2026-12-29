@@ -23,13 +23,16 @@ pub struct TaskbarLayout {
 
 impl TaskbarLayout {
     pub fn for_dpi(dpi: u32) -> Self {
+        use crate::tokens::{
+            SPACE_2, SPACE_3, TASKBAR_BUTTON, TASKBAR_CLOCK_WIDTH, TASKBAR_HEIGHT,
+        };
         Self {
             dpi: if dpi == 0 { 96 } else { dpi },
-            height: scale_px(48, dpi),
-            padding: scale_px(12, dpi),
-            button: scale_px(40, dpi),
-            gap: scale_px(8, dpi),
-            clock_width: scale_px(88, dpi),
+            height: scale_px(TASKBAR_HEIGHT, dpi),
+            padding: scale_px(SPACE_3, dpi),
+            button: scale_px(TASKBAR_BUTTON, dpi),
+            gap: scale_px(SPACE_2, dpi),
+            clock_width: scale_px(TASKBAR_CLOCK_WIDTH, dpi),
         }
     }
 }

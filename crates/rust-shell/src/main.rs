@@ -13,7 +13,9 @@ fn main() {
 #[cfg(windows)]
 fn main() {
     if let Err(error) = windows_main() {
-        eprintln!("rust-shell: {error}");
+        let message = format!("rust-shell: {error}");
+        eprintln!("{message}");
+        write_error_log(&message);
         std::process::exit(1);
     }
 }
@@ -47,4 +49,14 @@ mod window_list;
 fn windows_main() -> windows::core::Result<()> {
     let dev = std::env::args().any(|arg| arg == "--dev");
     app::run(dev)
+}
+
+#[cfg(windows)]
+fn write_error_log(message: &str) {
+    let Ok(local) = std::env::var("LOCALAPPDATA") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(local).join("rust-shell").join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("shell.log"), format!("{message}\n"));
 }

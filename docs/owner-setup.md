@@ -36,3 +36,15 @@ VM 名稱必須是 `RustShellTest`。
 ## 6. 輸入法
 
 在 VM 安裝注音與微軟拼音。第一次 VM 測試要實際輸入，確認候選字視窗出現。
+
+## 7. 雲端做不到、要你處理的事
+
+這些項目需要你的電腦、VM、認證或付費資源。雲端不會做。
+
+1. 不要在實體機 `HOST-PC` 更換 shell。
+2. 重新登入，讓 Hyper-V Administrators 生效。
+3. 在 VM `RustShellTest` 跑 `scripts/vm/Invoke-RustShellVmTest.ps1`，留下截圖。
+4. 在 VM 用注音與微軟拼音輸入，確認候選字視窗。
+5. 若 `shelltest.cred.xml` 不存在，用 `Get-Credential` 建立 DPAPI 認證檔。
+6. 對外發布前購買或準備程式碼簽章憑證。未簽章是已知風險。
+7. 混合 DPI 要另接第二螢幕後再測。
