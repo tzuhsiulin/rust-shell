@@ -18,7 +18,7 @@ fn main() {
     ];
     let titles: Vec<&str> = titles_owned.iter().copied().take(windows).collect();
     let layout = TaskbarLayout::for_dpi(dpi);
-    let scene = taskbar_scene(width, layout.height, dpi, &titles);
+    let scene = taskbar_scene(width, layout.height, dpi, &titles, 2);
     let palette = Palette::current(dark);
     println!("{{");
     println!("  \"width\": {width},");
@@ -36,6 +36,19 @@ fn main() {
     println!("  \"windows\": [");
     for (index, rect) in scene.windows.iter().enumerate() {
         let comma = if index + 1 == scene.windows.len() {
+            ""
+        } else {
+            ","
+        };
+        println!(
+            "    {{\"left\": {}, \"top\": {}, \"right\": {}, \"bottom\": {}}}{comma}",
+            rect.left, rect.top, rect.right, rect.bottom
+        );
+    }
+    println!("  ],");
+    println!("  \"tray\": [");
+    for (index, rect) in scene.tray.iter().enumerate() {
+        let comma = if index + 1 == scene.tray.len() {
             ""
         } else {
             ","

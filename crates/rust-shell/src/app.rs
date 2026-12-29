@@ -105,6 +105,10 @@ pub fn run(dev: bool) -> windows::core::Result<()> {
     } else {
         desktop::create(theme)?
     };
+    if !dev {
+        crate::tray::register()?;
+        let _ = crate::tray::create()?;
+    }
     let taskbar_hwnds = taskbar::create_all(theme)?;
     for hwnd in &taskbar_hwnds {
         if let Err(error) = effects.attach_functional_window(hwnd.0 as isize) {
@@ -158,7 +162,8 @@ pub fn paint_taskbar(hwnd: HWND) {
                 date: &state.date,
                 hover: state.hover.clone(),
                 pressed: state.pressed.clone(),
-                icon_for: &|path| state.icons.get(path),
+                icon_for: &|path| state.icons.get_sized(path, false),
+                tray_count: crate::tray::icons().len(),
             };
             gdi_paint_taskbar(hwnd, &paint)
         };
@@ -245,7 +250,18 @@ pub fn taskbar_hover_clear() {
     });
 }
 
-fn invalidate(hwnd: HWND) {
+pub fn primary_taskbar() -> Option<isize> {
+    STATE.with(|state| {
+        let taskbar = state.borrow().taskbar;
+        if taskbar == 0 {
+            None
+        } else {
+            Some(taskbar)
+        }
+    })
+}
+
+pub(crate) fn invalidate(hwnd: HWND) {
     unsafe {
         if !windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, true).as_bool() {
             eprintln!("InvalidateRect failed");
@@ -1057,6 +1073,6 @@ fn request_taskbar_icons(state: &mut AppState) {
         .filter(|path| !path.as_os_str().is_empty())
         .collect();
     for path in paths {
-        state.icons.request(path, hwnd);
+        state.icons.request_sized(path, hwnd, false);
     }
 }

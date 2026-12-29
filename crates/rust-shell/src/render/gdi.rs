@@ -58,6 +58,7 @@ pub struct TaskbarPaint<'a> {
     pub hover: Option<HitTarget>,
     pub pressed: Option<HitTarget>,
     pub icon_for: &'a dyn Fn(&std::path::Path) -> Option<isize>,
+    pub tray_count: usize,
 }
 
 pub fn paint_desktop(hwnd: HWND, theme: Theme) {
@@ -113,6 +114,7 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
             rect.bottom - rect.top,
             paint.layout.dpi,
             &titles,
+            paint.tray_count,
         );
         let start = to_win(scene.start);
         let start_fill = if paint.pressed == Some(HitTarget::Start) {
@@ -159,6 +161,28 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
                 );
             }
             hits.push((button, HitTarget::Window(window.hwnd)));
+        }
+
+        let tray_icons = crate::tray::icons();
+        for (index, slot) in scene.tray.iter().enumerate() {
+            let tray = to_win(*slot);
+            if let Some(entry) = tray_icons.get(index) {
+                if entry.icon != 0 {
+                    let _ = DrawIconEx(
+                        hdc,
+                        tray.left,
+                        tray.top,
+                        HICON(entry.icon as *mut _),
+                        tray.right - tray.left,
+                        tray.bottom - tray.top,
+                        0,
+                        None,
+                        DI_NORMAL,
+                    );
+                    continue;
+                }
+            }
+            fill_round(hdc, &tray, paint.theme.muted, paint.layout.dpi);
         }
 
         let clock = to_win(scene.clock);

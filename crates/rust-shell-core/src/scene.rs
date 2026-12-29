@@ -29,6 +29,7 @@ pub struct TaskbarScene {
     pub start: Rect,
     pub windows: Vec<Rect>,
     pub clock: Rect,
+    pub tray: Vec<Rect>,
     pub overflow: usize,
 }
 
@@ -41,7 +42,13 @@ pub fn taskbar_button_width(title: &str, dpi: u32) -> i32 {
     scale_px(width.clamp(TASKBAR_WINDOW_MIN, TASKBAR_WINDOW_MAX), dpi)
 }
 
-pub fn taskbar_scene(width: i32, height: i32, dpi: u32, titles: &[&str]) -> TaskbarScene {
+pub fn taskbar_scene(
+    width: i32,
+    height: i32,
+    dpi: u32,
+    titles: &[&str],
+    tray_count: usize,
+) -> TaskbarScene {
     let layout = TaskbarLayout::for_dpi(dpi);
     let y = (height - layout.button) / 2;
     let start = Rect {
@@ -57,11 +64,33 @@ pub fn taskbar_scene(width: i32, height: i32, dpi: u32, titles: &[&str]) -> Task
         right: width - clock_pad,
         bottom: y + layout.button,
     };
+    let tray_size = scale_px(24, dpi);
+    let tray_gap = scale_px(4, dpi);
+    let mut tray = Vec::new();
+    let mut tray_left = clock.left - layout.gap;
+    for _ in 0..tray_count {
+        tray_left -= tray_size;
+        if tray_left < start.right + layout.gap {
+            break;
+        }
+        tray.push(Rect {
+            left: tray_left,
+            top: y + (layout.button - tray_size) / 2,
+            right: tray_left + tray_size,
+            bottom: y + (layout.button - tray_size) / 2 + tray_size,
+        });
+        tray_left -= tray_gap;
+    }
+    tray.reverse();
+    let windows_right = tray
+        .first()
+        .map(|rect| rect.left - layout.gap)
+        .unwrap_or(clock.left);
     let mut windows = Vec::new();
     let mut x = start.right + layout.gap;
     for title in titles {
         let button_w = taskbar_button_width(title, dpi);
-        if x + button_w + layout.gap > clock.left {
+        if x + button_w + layout.gap > windows_right {
             break;
         }
         windows.push(Rect {
@@ -77,6 +106,7 @@ pub fn taskbar_scene(width: i32, height: i32, dpi: u32, titles: &[&str]) -> Task
         overflow: titles.len().saturating_sub(windows.len()),
         windows,
         clock,
+        tray,
     }
 }
 
@@ -405,7 +435,7 @@ mod tests {
 
     #[test]
     fn start_and_clock_sit_on_the_padding_grid() {
-        let scene = taskbar_scene(1920, 48, 96, &["記事本", "設定"]);
+        let scene = taskbar_scene(1920, 48, 96, &["記事本", "設定"], 0);
         assert_eq!(scene.start.left, 12);
         assert_eq!(scene.clock.right, 1920 - 12);
         assert_eq!(1920 - scene.clock.right, 12);
@@ -420,14 +450,16 @@ mod tests {
     #[test]
     fn extra_windows_become_overflow() {
         let titles = ["A", "B", "C", "D", "E", "F", "G", "H"];
-        let scene = taskbar_scene(400, 48, 96, &titles);
+        let scene = taskbar_scene(400, 48, 96, &titles, 0);
         assert!(scene.windows.len() < 8);
         assert_eq!(scene.overflow, 8 - scene.windows.len());
     }
 
     #[test]
     fn short_titles_keep_a_consistent_gap() {
-        let scene = taskbar_scene(1280, 48, 96, &["記事本", "設定", "檔案總管"]);
+        let scene = taskbar_scene(1280, 48, 96, &["記事本", "設定", "檔案總管"], 2);
+        assert_eq!(scene.tray.len(), 2);
+        assert!(scene.tray[1].right + 8 <= scene.clock.left);
         assert_eq!(scene.windows[1].left - scene.windows[0].right, 8);
         assert_eq!(scene.windows[2].left - scene.windows[1].right, 8);
         assert!(scene.windows[1].width() < scene.windows[2].width());

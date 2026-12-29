@@ -43,6 +43,8 @@ mod taskbar;
 #[cfg(windows)]
 mod theme;
 #[cfg(windows)]
+mod tray;
+#[cfg(windows)]
 mod win;
 #[cfg(windows)]
 mod window_list;
@@ -58,7 +60,9 @@ fn write_error_log(message: &str) {
     let Ok(local) = std::env::var("LOCALAPPDATA") else {
         return;
     };
-    let dir = std::path::PathBuf::from(local).join("rust-shell").join("logs");
+    let dir = std::path::PathBuf::from(local)
+        .join("rust-shell")
+        .join("logs");
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(dir.join("shell.log"), format!("{message}\n"));
 }

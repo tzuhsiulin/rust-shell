@@ -104,6 +104,12 @@ def render(scene: dict, titles: list[str], hover: str | None, out: Path) -> None
             font=body,
             anchor="lm",
         )
+    for rect in scene.get("tray", []):
+        draw.rounded_rectangle(
+            [rect["left"], rect["top"], rect["right"] - 1, rect["bottom"] - 1],
+            radius=3,
+            fill=colorref(scene["muted"]),
+        )
     if scene.get("pip"):
         pip = scene["pip"]
         draw.rounded_rectangle(

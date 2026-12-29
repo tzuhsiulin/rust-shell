@@ -9,16 +9,18 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
+use windows::Win32::UI::Shell::{
+    SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SMALLICON,
+};
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, PostMessageW, HICON};
 
 pub const WM_START_ICONS: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 7;
 
 pub struct IconCache {
-    icons: HashMap<PathBuf, isize>,
-    pending: HashMap<PathBuf, ()>,
-    tx: Sender<(PathBuf, isize)>,
-    rx: Receiver<(PathBuf, isize)>,
+    icons: HashMap<(PathBuf, bool), isize>,
+    pending: HashMap<(PathBuf, bool), ()>,
+    tx: Sender<(PathBuf, bool, isize)>,
+    rx: Receiver<(PathBuf, bool, isize)>,
 }
 
 impl Default for IconCache {
@@ -35,18 +37,30 @@ impl Default for IconCache {
 
 impl IconCache {
     pub fn get(&self, path: &Path) -> Option<isize> {
-        self.icons.get(path).copied().filter(|handle| *handle != 0)
+        self.get_sized(path, true)
+    }
+
+    pub fn get_sized(&self, path: &Path, large: bool) -> Option<isize> {
+        self.icons
+            .get(&(path.to_path_buf(), large))
+            .copied()
+            .filter(|handle| *handle != 0)
     }
 
     pub fn request(&mut self, path: PathBuf, hwnd: isize) {
-        if self.icons.contains_key(&path) || self.pending.contains_key(&path) {
+        self.request_sized(path, hwnd, true);
+    }
+
+    pub fn request_sized(&mut self, path: PathBuf, hwnd: isize, large: bool) {
+        let key = (path.clone(), large);
+        if self.icons.contains_key(&key) || self.pending.contains_key(&key) {
             return;
         }
-        self.pending.insert(path.clone(), ());
+        self.pending.insert(key, ());
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let handle = extract_icon(&path).unwrap_or(0);
-            let _ = tx.send((path, handle));
+            let handle = extract_icon(&path, large).unwrap_or(0);
+            let _ = tx.send((path, large, handle));
             if hwnd != 0 {
                 unsafe {
                     let _ = PostMessageW(
@@ -62,9 +76,10 @@ impl IconCache {
 
     pub fn drain(&mut self) -> bool {
         let mut changed = false;
-        while let Ok((path, handle)) = self.rx.try_recv() {
-            self.pending.remove(&path);
-            if let Some(old) = self.icons.insert(path, handle) {
+        while let Ok((path, large, handle)) = self.rx.try_recv() {
+            let key = (path, large);
+            self.pending.remove(&key);
+            if let Some(old) = self.icons.insert(key, handle) {
                 destroy_icon(old);
             }
             changed = true;
@@ -81,7 +96,7 @@ impl Drop for IconCache {
     }
 }
 
-fn extract_icon(path: &Path) -> Option<isize> {
+fn extract_icon(path: &Path, large: bool) -> Option<isize> {
     let wide: Vec<u16> = path
         .to_string_lossy()
         .encode_utf16()
@@ -94,7 +109,12 @@ fn extract_icon(path: &Path) -> Option<isize> {
             Default::default(),
             Some(&mut info),
             std::mem::size_of::<SHFILEINFOW>() as u32,
-            SHGFI_ICON | SHGFI_LARGEICON,
+            SHGFI_ICON
+                | if large {
+                    SHGFI_LARGEICON
+                } else {
+                    SHGFI_SMALLICON
+                },
         )
     };
     if ok == 0 || info.hIcon.is_invalid() {
