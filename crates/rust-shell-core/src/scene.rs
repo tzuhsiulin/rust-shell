@@ -30,7 +30,42 @@ pub struct TaskbarScene {
     pub windows: Vec<Rect>,
     pub clock: Rect,
     pub tray: Vec<Rect>,
+    pub tray_overflow: Rect,
     pub overflow: usize,
+}
+
+/// Visible notification-area slots. Empty specs collapse to zero width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TraySpec {
+    pub apps: usize,
+    pub system: usize,
+    pub overflow: bool,
+}
+
+pub const TRAY_VISIBLE_APPS: usize = 6;
+pub const TRAY_SYSTEM_ICONS: usize = 3;
+
+impl TraySpec {
+    pub fn live(app_count: usize) -> Self {
+        let hidden = app_count.saturating_sub(TRAY_VISIBLE_APPS);
+        Self {
+            apps: app_count.min(TRAY_VISIBLE_APPS),
+            system: TRAY_SYSTEM_ICONS,
+            overflow: hidden > 0,
+        }
+    }
+
+    pub fn preview() -> Self {
+        Self {
+            apps: 0,
+            system: TRAY_SYSTEM_ICONS,
+            overflow: true,
+        }
+    }
+
+    pub fn slot_count(self) -> usize {
+        self.apps + self.system + usize::from(self.overflow)
+    }
 }
 
 pub fn taskbar_button_width(title: &str, dpi: u32) -> i32 {
@@ -47,7 +82,7 @@ pub fn taskbar_scene(
     height: i32,
     dpi: u32,
     titles: &[&str],
-    tray_count: usize,
+    tray: TraySpec,
 ) -> TaskbarScene {
     let layout = TaskbarLayout::for_dpi(dpi);
     let y = (height - layout.button) / 2;
@@ -66,14 +101,21 @@ pub fn taskbar_scene(
     };
     let tray_size = scale_px(24, dpi);
     let tray_gap = scale_px(4, dpi);
-    let mut tray = Vec::new();
+    let mut tray_slots = Vec::new();
+    let mut tray_overflow = Rect {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
     let mut tray_left = clock.left - layout.gap;
-    for _ in 0..tray_count {
+    let visible = tray.apps + tray.system;
+    for _ in 0..visible {
         tray_left -= tray_size;
         if tray_left < start.right + layout.gap {
             break;
         }
-        tray.push(Rect {
+        tray_slots.push(Rect {
             left: tray_left,
             top: y + (layout.button - tray_size) / 2,
             right: tray_left + tray_size,
@@ -81,11 +123,26 @@ pub fn taskbar_scene(
         });
         tray_left -= tray_gap;
     }
-    tray.reverse();
-    let windows_right = tray
-        .first()
-        .map(|rect| rect.left - layout.gap)
-        .unwrap_or(clock.left);
+    tray_slots.reverse();
+    if tray.overflow {
+        tray_left -= tray_size;
+        if tray_left >= start.right + layout.gap {
+            tray_overflow = Rect {
+                left: tray_left,
+                top: y + (layout.button - tray_size) / 2,
+                right: tray_left + tray_size,
+                bottom: y + (layout.button - tray_size) / 2 + tray_size,
+            };
+        }
+    }
+    let windows_right = if tray_overflow.width() > 0 {
+        tray_overflow.left - layout.gap
+    } else {
+        tray_slots
+            .first()
+            .map(|rect| rect.left - layout.gap)
+            .unwrap_or(clock.left - layout.gap)
+    };
     let mut windows = Vec::new();
     let mut x = start.right + layout.gap;
     for title in titles {
@@ -106,8 +163,39 @@ pub fn taskbar_scene(
         overflow: titles.len().saturating_sub(windows.len()),
         windows,
         clock,
-        tray,
+        tray: tray_slots,
+        tray_overflow,
     }
+}
+
+pub fn tray_overflow_panel(anchor: Rect, hidden: usize, dpi: u32) -> (Rect, Vec<Rect>) {
+    let slot = scale_px(32, dpi);
+    let pad = scale_px(8, dpi);
+    let gap = scale_px(4, dpi);
+    let cols = hidden.clamp(1, 4) as i32;
+    let rows = ((hidden as i32) + cols - 1) / cols;
+    let width = pad * 2 + cols * slot + (cols - 1).max(0) * gap;
+    let height = pad * 2 + rows.max(1) * slot + (rows - 1).max(0) * gap;
+    let panel = Rect {
+        left: (anchor.right - width).max(0),
+        top: anchor.top - height - scale_px(8, dpi),
+        right: (anchor.right - width).max(0) + width,
+        bottom: anchor.top - scale_px(8, dpi),
+    };
+    let mut icons = Vec::new();
+    for index in 0..hidden {
+        let col = (index as i32) % cols;
+        let row = (index as i32) / cols;
+        let left = panel.left + pad + col * (slot + gap);
+        let top = panel.top + pad + row * (slot + gap);
+        icons.push(Rect {
+            left,
+            top,
+            right: left + slot,
+            bottom: top + slot,
+        });
+    }
+    (panel, icons)
 }
 
 /// Start popup geometry at the given client size.
@@ -435,11 +523,13 @@ mod tests {
 
     #[test]
     fn start_and_clock_sit_on_the_padding_grid() {
-        let scene = taskbar_scene(1920, 48, 96, &["記事本", "設定"], 0);
+        let scene = taskbar_scene(1920, 48, 96, &["記事本", "設定"], TraySpec::default());
         assert_eq!(scene.start.left, 12);
         assert_eq!(scene.clock.right, 1920 - 12);
         assert_eq!(1920 - scene.clock.right, 12);
         assert_eq!(scene.windows.len(), 2);
+        assert!(scene.tray.is_empty());
+        assert_eq!(scene.tray_overflow.width(), 0);
         assert!(scene.windows[0].left >= scene.start.right + 8);
         assert!(scene.windows[1].right + 8 <= scene.clock.left);
         assert_eq!(scene.windows[1].left - scene.windows[0].right, 8);
@@ -450,14 +540,24 @@ mod tests {
     #[test]
     fn extra_windows_become_overflow() {
         let titles = ["A", "B", "C", "D", "E", "F", "G", "H"];
-        let scene = taskbar_scene(400, 48, 96, &titles, 0);
+        let scene = taskbar_scene(400, 48, 96, &titles, TraySpec::default());
         assert!(scene.windows.len() < 8);
         assert_eq!(scene.overflow, 8 - scene.windows.len());
     }
 
     #[test]
     fn short_titles_keep_a_consistent_gap() {
-        let scene = taskbar_scene(1280, 48, 96, &["記事本", "設定", "檔案總管"], 2);
+        let scene = taskbar_scene(
+            1280,
+            48,
+            96,
+            &["記事本", "設定", "檔案總管"],
+            TraySpec {
+                apps: 2,
+                system: 0,
+                overflow: false,
+            },
+        );
         assert_eq!(scene.tray.len(), 2);
         assert!(scene.tray[1].right + 8 <= scene.clock.left);
         assert_eq!(scene.windows[1].left - scene.windows[0].right, 8);
@@ -477,6 +577,27 @@ mod tests {
         assert_eq!(pip.width(), 16);
         let icon_center = button.left + 8 + 10;
         assert_eq!(pip.left + pip.right, icon_center * 2);
+    }
+
+    #[test]
+    fn empty_tray_collapses_and_preview_keeps_system_icons() {
+        let empty = taskbar_scene(1280, 48, 96, &["記事本"], TraySpec::default());
+        assert!(empty.tray.is_empty());
+        assert_eq!(empty.tray_overflow.width(), 0);
+        assert!(empty.windows[0].right + 8 <= empty.clock.left);
+
+        let preview = taskbar_scene(1280, 48, 96, &["記事本"], TraySpec::preview());
+        assert_eq!(preview.tray.len(), 3);
+        assert!(preview.tray_overflow.width() > 0);
+        assert_eq!(preview.tray[0].left - preview.tray_overflow.right, 4);
+        assert_eq!(preview.clock.left - preview.tray[2].right, 8);
+
+        let live = TraySpec::live(8);
+        assert_eq!(live.apps, 6);
+        assert!(live.overflow);
+        let (panel, icons) = tray_overflow_panel(preview.tray_overflow, 2, 96);
+        assert_eq!(icons.len(), 2);
+        assert!(panel.bottom <= preview.tray_overflow.top);
     }
 
     #[test]

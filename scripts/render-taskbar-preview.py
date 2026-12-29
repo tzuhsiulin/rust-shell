@@ -61,9 +61,74 @@ def rounded(draw: ImageDraw.ImageDraw, rect: dict, fill: tuple[int, int, int], r
     )
 
 
+def draw_overflow_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, int, int], scale: float) -> None:
+    cx = (rect["left"] + rect["right"]) / 2
+    cy = (rect["top"] + rect["bottom"]) / 2 + scale
+    arm = 5 * scale
+    width = max(2, int(2 * scale))
+    draw.line([(cx - arm, cy + arm / 2), (cx, cy - arm / 2), (cx + arm, cy + arm / 2)], fill=color, width=width)
+
+
+def draw_network_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, int, int], scale: float) -> None:
+    cx = (rect["left"] + rect["right"]) / 2
+    cy = (rect["top"] + rect["bottom"]) / 2 + 4 * scale
+    width = max(2, int(2 * scale))
+    for radius in (4 * scale, 7 * scale, 10 * scale):
+        draw.arc([cx - radius, cy - radius, cx + radius, cy + radius], start=200, end=340, fill=color, width=width)
+
+
+def draw_volume_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, int, int], scale: float) -> None:
+    cx = (rect["left"] + rect["right"]) / 2 - 2 * scale
+    cy = (rect["top"] + rect["bottom"]) / 2
+    draw.polygon(
+        [
+            (cx - 6 * scale, cy - 3 * scale),
+            (cx - 2 * scale, cy - 3 * scale),
+            (cx + 2 * scale, cy - 6 * scale),
+            (cx + 2 * scale, cy + 6 * scale),
+            (cx - 2 * scale, cy + 3 * scale),
+            (cx - 6 * scale, cy + 3 * scale),
+        ],
+        fill=color,
+    )
+    draw.arc(
+        [cx + 2 * scale, cy - 5 * scale, cx + 10 * scale, cy + 5 * scale],
+        start=300,
+        end=60,
+        fill=color,
+        width=max(2, int(2 * scale)),
+    )
+
+
+def draw_battery_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, int, int], scale: float) -> None:
+    body = [
+        rect["left"] + 4 * scale,
+        rect["top"] + 7 * scale,
+        rect["right"] - 6 * scale,
+        rect["bottom"] - 7 * scale,
+    ]
+    draw.rounded_rectangle(body, radius=max(1, int(2 * scale)), outline=color, width=max(2, int(2 * scale)))
+    draw.rectangle(
+        [body[0] + 2 * scale, body[1] + 2 * scale, body[0] + 10 * scale, body[3] - 2 * scale],
+        fill=color,
+    )
+    draw.rectangle(
+        [body[2], body[1] + 3 * scale, body[2] + 2 * scale, body[3] - 3 * scale],
+        fill=color,
+    )
+
+
 def render(scene: dict, titles: list[str], hover: str | None, out: Path) -> None:
     scale = scene["dpi"] / 96
     image = Image.new("RGB", (scene["width"], scene["height"]), colorref(scene["background"]))
+    render_bar(scene, titles, hover, image)
+    desktop = Image.new("RGB", (scene["width"], scene["height"] + int(220 * scale)), (18, 18, 20) if scene["dark"] else (232, 236, 240))
+    desktop.paste(image, (0, desktop.height - scene["height"]))
+    desktop.save(out)
+
+
+def render_bar(scene: dict, titles: list[str], hover: str | None, image: Image.Image) -> None:
+    scale = scene["dpi"] / 96
     draw = ImageDraw.Draw(image)
     bg = colorref(scene["background"])
     subtle = colorref(scene.get("subtle", scene["foreground"]))
@@ -104,12 +169,17 @@ def render(scene: dict, titles: list[str], hover: str | None, out: Path) -> None
             font=body,
             anchor="lm",
         )
+    overflow = scene.get("tray_overflow")
+    if overflow:
+        draw_overflow_glyph(draw, overflow, colorref(scene["foreground"]), scale)
     for rect in scene.get("tray", []):
-        draw.rounded_rectangle(
-            [rect["left"], rect["top"], rect["right"] - 1, rect["bottom"] - 1],
-            radius=3,
-            fill=colorref(scene["muted"]),
-        )
+        kind = rect.get("kind", "app")
+        if kind == "network":
+            draw_network_glyph(draw, rect, colorref(scene["foreground"]), scale)
+        elif kind == "volume":
+            draw_volume_glyph(draw, rect, colorref(scene["foreground"]), scale)
+        elif kind == "battery":
+            draw_battery_glyph(draw, rect, colorref(scene["foreground"]), scale)
     if scene.get("pip"):
         pip = scene["pip"]
         draw.rounded_rectangle(
@@ -125,9 +195,6 @@ def render(scene: dict, titles: list[str], hover: str | None, out: Path) -> None
     mid = (clock["top"] + clock["bottom"]) / 2
     draw.text((right, mid - int(8 * scale)), time_text, fill=colorref(scene["foreground"]), font=body, anchor="rm")
     draw.text((right, mid + int(8 * scale)), date_text, fill=subtle, font=caption, anchor="rm")
-    desktop = Image.new("RGB", (scene["width"], scene["height"] + int(220 * scale)), (18, 18, 20) if scene["dark"] else (232, 236, 240))
-    desktop.paste(image, (0, desktop.height - scene["height"]))
-    desktop.save(out)
 
 
 def main() -> int:
@@ -146,7 +213,42 @@ def main() -> int:
         scene = dump_scene(width, dpi, len(titles), dark)
         render(scene, titles, hover, out_dir / name)
         print(out_dir / name)
+    light = dump_scene(1280, 96, len(titles), False)
+    render_overflow(light, out_dir / "taskbar-overflow-light.png")
+    dark = dump_scene(1280, 96, len(titles), True)
+    render_overflow(dark, out_dir / "taskbar-overflow-dark.png")
+    print(out_dir / "taskbar-overflow-light.png")
+    print(out_dir / "taskbar-overflow-dark.png")
     return 0
+
+
+def render_overflow(scene: dict, out: Path) -> None:
+    scale = scene["dpi"] / 96
+    image = Image.new("RGB", (scene["width"], scene["height"] + int(220 * scale)), (18, 18, 20) if scene["dark"] else (232, 236, 240))
+    bar = Image.new("RGB", (scene["width"], scene["height"]), colorref(scene["background"]))
+    render_bar(scene, ["記事本", "設定", "檔案總管"], None, bar)
+    image.paste(bar, (0, image.height - scene["height"]))
+    overflow = scene.get("tray_overflow")
+    if overflow:
+        draw = ImageDraw.Draw(image)
+        panel_w = int(8 * 2 + 32 * 3 + 4 * 2)
+        panel_h = int(8 * 2 + 32)
+        left = overflow["right"] - panel_w
+        top = image.height - scene["height"] + overflow["top"] - panel_h - int(8 * scale)
+        draw.rounded_rectangle(
+            [left, top, left + panel_w, top + panel_h],
+            radius=8,
+            fill=colorref(scene["background"]),
+            outline=colorref(scene["subtle"]),
+        )
+        labels = ["OneDrive", "Teams", "Security"]
+        caption = font(max(10, int(12 * scale)))
+        for index, label in enumerate(labels):
+            x = left + 8 + index * 36
+            y = top + 8
+            draw.rounded_rectangle([x, y, x + 32, y + 32], radius=4, fill=colorref(scene["muted"]))
+            draw.text((x + 16, y + 16), label[0], fill=colorref(scene["foreground"]), font=caption, anchor="mm")
+    image.save(out)
 
 
 if __name__ == "__main__":

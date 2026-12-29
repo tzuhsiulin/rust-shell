@@ -293,6 +293,12 @@ unsafe extern "system" fn wnd_proc(
             crate::app::taskbar_click(hwnd, x, y);
             LRESULT(0)
         }
+        0x0205 => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            crate::app::taskbar_right_click(hwnd, x, y);
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;

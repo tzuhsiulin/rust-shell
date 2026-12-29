@@ -1,4 +1,4 @@
-use rust_shell_core::{active_pip, taskbar_scene, Palette, TaskbarLayout};
+use rust_shell_core::{active_pip, taskbar_scene, Palette, TaskbarLayout, TraySpec};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -18,7 +18,7 @@ fn main() {
     ];
     let titles: Vec<&str> = titles_owned.iter().copied().take(windows).collect();
     let layout = TaskbarLayout::for_dpi(dpi);
-    let scene = taskbar_scene(width, layout.height, dpi, &titles, 2);
+    let scene = taskbar_scene(width, layout.height, dpi, &titles, TraySpec::preview());
     let palette = Palette::current(dark);
     println!("{{");
     println!("  \"width\": {width},");
@@ -47,18 +47,25 @@ fn main() {
     }
     println!("  ],");
     println!("  \"tray\": [");
+    let kinds = ["network", "volume", "battery"];
     for (index, rect) in scene.tray.iter().enumerate() {
         let comma = if index + 1 == scene.tray.len() {
             ""
         } else {
             ","
         };
+        let kind = kinds.get(index).copied().unwrap_or("app");
         println!(
-            "    {{\"left\": {}, \"top\": {}, \"right\": {}, \"bottom\": {}}}{comma}",
+            "    {{\"left\": {}, \"top\": {}, \"right\": {}, \"bottom\": {}, \"kind\": \"{kind}\"}}{comma}",
             rect.left, rect.top, rect.right, rect.bottom
         );
     }
     println!("  ],");
+    if scene.tray_overflow.width() > 0 {
+        print_rect("tray_overflow", scene.tray_overflow);
+    } else {
+        println!("  \"tray_overflow\": null,");
+    }
     if let Some(first) = scene.windows.first() {
         print_rect_last("pip", active_pip(*first, dpi));
     } else {

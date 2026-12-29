@@ -163,7 +163,7 @@ pub fn paint_taskbar(hwnd: HWND) {
                 hover: state.hover.clone(),
                 pressed: state.pressed.clone(),
                 icon_for: &|path| state.icons.get_sized(path, false),
-                tray_count: crate::tray::icons().len(),
+                tray: rust_shell_core::TraySpec::live(crate::tray::icons().len()),
             };
             gdi_paint_taskbar(hwnd, &paint)
         };
@@ -296,6 +296,20 @@ pub fn taskbar_press(hwnd: HWND, x: i32, y: i32) {
     });
 }
 
+pub fn taskbar_right_click(hwnd: HWND, x: i32, y: i32) {
+    let target = STATE.with(|state| {
+        state
+            .borrow()
+            .taskbar_hits
+            .iter()
+            .find(|(bar, rect, _)| *bar == hwnd.0 as isize && hit(*rect, x, y))
+            .map(|(_, _, target)| target.clone())
+    });
+    if let Some(HitTarget::TrayApp(index)) = target {
+        crate::tray::forward(index, false, 0x0205);
+    }
+}
+
 pub fn taskbar_click(hwnd: HWND, x: i32, y: i32) {
     let target = STATE.with(|state| {
         let mut state = state.borrow_mut();
@@ -309,6 +323,37 @@ pub fn taskbar_click(hwnd: HWND, x: i32, y: i32) {
     match target {
         Some(HitTarget::Start) => toggle_start(),
         Some(HitTarget::Window(hwnd)) => activate_window(hwnd),
+        Some(HitTarget::TrayApp(index)) => {
+            crate::tray::forward(index, false, 0x0202);
+            crate::tray::hide_overflow();
+        }
+        Some(HitTarget::TrayOverflow) => {
+            let dpi = dpi_for_window(hwnd);
+            let titles: Vec<String> = STATE.with(|state| {
+                state
+                    .borrow()
+                    .windows
+                    .iter()
+                    .map(|window| window.title.clone())
+                    .collect()
+            });
+            let title_refs: Vec<&str> = titles.iter().map(String::as_str).collect();
+            let mut rect = windows::Win32::Foundation::RECT::default();
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut rect);
+            }
+            let scene = rust_shell_core::taskbar_scene(
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                dpi,
+                &title_refs,
+                rust_shell_core::TraySpec::live(crate::tray::icons().len()),
+            );
+            crate::tray::toggle_overflow(hwnd, scene.tray_overflow);
+        }
+        Some(HitTarget::Clock) | Some(HitTarget::TraySystem(_)) => {
+            crate::tray::hide_overflow();
+        }
         _ => {}
     }
 }

@@ -9,8 +9,8 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
     Arc, BeginPaint, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse,
-    EndPaint, FillRect, GetStockObject, LineTo, MoveToEx, RoundRect, SelectObject, SetBkMode,
-    SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DT_CENTER,
+    EndPaint, FillRect, GetStockObject, LineTo, MoveToEx, Polygon, RoundRect, SelectObject,
+    SetBkMode, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DT_CENTER,
     DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_NORMAL, FW_SEMIBOLD, HDC,
     NULL_BRUSH, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
 };
@@ -31,6 +31,16 @@ pub enum HitTarget {
     Clock,
     AllApps,
     Back,
+    TrayApp(usize),
+    TraySystem(TrayGlyph),
+    TrayOverflow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayGlyph {
+    Network,
+    Volume,
+    Battery,
 }
 
 pub struct StartPaint<'a> {
@@ -58,7 +68,7 @@ pub struct TaskbarPaint<'a> {
     pub hover: Option<HitTarget>,
     pub pressed: Option<HitTarget>,
     pub icon_for: &'a dyn Fn(&std::path::Path) -> Option<isize>,
-    pub tray_count: usize,
+    pub tray: rust_shell_core::TraySpec,
 }
 
 pub fn paint_desktop(hwnd: HWND, theme: Theme) {
@@ -114,7 +124,7 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
             rect.bottom - rect.top,
             paint.layout.dpi,
             &titles,
-            paint.tray_count,
+            paint.tray,
         );
         let start = to_win(scene.start);
         let start_fill = if paint.pressed == Some(HitTarget::Start) {
@@ -163,26 +173,53 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
             hits.push((button, HitTarget::Window(window.hwnd)));
         }
 
-        let tray_icons = crate::tray::icons();
+        if scene.tray_overflow.width() > 0 {
+            let overflow = to_win(scene.tray_overflow);
+            if paint.hover == Some(HitTarget::TrayOverflow)
+                || paint.pressed == Some(HitTarget::TrayOverflow)
+            {
+                fill_round(hdc, &overflow, paint.theme.hover, paint.layout.dpi);
+            }
+            draw_overflow_glyph(hdc, overflow, paint.theme.foreground, paint.layout.dpi);
+            hits.push((overflow, HitTarget::TrayOverflow));
+        }
+        let tray_icons = crate::tray::visible_icons();
+        let system = [TrayGlyph::Network, TrayGlyph::Volume, TrayGlyph::Battery];
+        let system_start = scene.tray.len().saturating_sub(paint.tray.system);
         for (index, slot) in scene.tray.iter().enumerate() {
             let tray = to_win(*slot);
-            if let Some(entry) = tray_icons.get(index) {
-                if entry.icon != 0 {
-                    let _ = DrawIconEx(
-                        hdc,
-                        tray.left,
-                        tray.top,
-                        HICON(entry.icon as *mut _),
-                        tray.right - tray.left,
-                        tray.bottom - tray.top,
-                        0,
-                        None,
-                        DI_NORMAL,
-                    );
-                    continue;
+            if index >= system_start {
+                let glyph = system[index - system_start];
+                let target = HitTarget::TraySystem(glyph);
+                if paint.hover == Some(target.clone()) || paint.pressed == Some(target.clone()) {
+                    fill_round(hdc, &tray, paint.theme.hover, paint.layout.dpi);
                 }
+                draw_system_tray_glyph(hdc, tray, glyph, paint.theme.foreground, paint.layout.dpi);
+                hits.push((tray, target));
+                continue;
             }
-            fill_round(hdc, &tray, paint.theme.muted, paint.layout.dpi);
+            let Some(entry) = tray_icons.get(index) else {
+                continue;
+            };
+            if entry.icon == 0 {
+                continue;
+            }
+            let target = HitTarget::TrayApp(index);
+            if paint.hover == Some(target.clone()) || paint.pressed == Some(target.clone()) {
+                fill_round(hdc, &tray, paint.theme.hover, paint.layout.dpi);
+            }
+            let _ = DrawIconEx(
+                hdc,
+                tray.left,
+                tray.top,
+                HICON(entry.icon as *mut _),
+                tray.right - tray.left,
+                tray.bottom - tray.top,
+                0,
+                None,
+                DI_NORMAL,
+            );
+            hits.push((tray, target));
         }
 
         let clock = to_win(scene.clock);
@@ -681,6 +718,158 @@ fn draw_search_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
         SelectObject(hdc, old_pen);
         let _ = DeleteObject(pen.into());
     }
+}
+
+fn draw_overflow_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
+    let stroke = scale_px(START_GLYPH_STROKE, dpi).max(2);
+    let cx = (rect.left + rect.right) / 2;
+    let cy = (rect.top + rect.bottom) / 2 + scale_px(1, dpi);
+    let arm = scale_px(5, dpi);
+    unsafe {
+        let pen = CreatePen(PS_SOLID, stroke, COLORREF(color));
+        let old = SelectObject(hdc, pen.into());
+        let _ = MoveToEx(hdc, cx - arm, cy + arm / 2, None);
+        let _ = LineTo(hdc, cx, cy - arm / 2);
+        let _ = LineTo(hdc, cx + arm, cy + arm / 2);
+        SelectObject(hdc, old);
+        let _ = DeleteObject(pen.into());
+    }
+}
+
+fn draw_system_tray_glyph(hdc: HDC, rect: RECT, glyph: TrayGlyph, color: u32, dpi: u32) {
+    match glyph {
+        TrayGlyph::Network => draw_network_glyph(hdc, rect, color, dpi),
+        TrayGlyph::Volume => draw_volume_glyph(hdc, rect, color, dpi),
+        TrayGlyph::Battery => draw_battery_glyph(hdc, rect, color, dpi),
+    }
+}
+
+fn draw_network_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
+    let stroke = scale_px(START_GLYPH_STROKE, dpi).max(2);
+    let cx = (rect.left + rect.right) / 2;
+    let cy = (rect.top + rect.bottom) / 2 + scale_px(4, dpi);
+    unsafe {
+        let brush = GetStockObject(NULL_BRUSH);
+        let pen = CreatePen(PS_SOLID, stroke, COLORREF(color));
+        let old_brush = SelectObject(hdc, brush);
+        let old_pen = SelectObject(hdc, pen.into());
+        for radius in [scale_px(4, dpi), scale_px(7, dpi), scale_px(10, dpi)] {
+            let _ = Arc(
+                hdc,
+                cx - radius,
+                cy - radius,
+                cx + radius + 1,
+                cy + radius + 1,
+                cx + radius,
+                cy,
+                cx - radius,
+                cy,
+            );
+        }
+        SelectObject(hdc, old_brush);
+        SelectObject(hdc, old_pen);
+        let _ = DeleteObject(pen.into());
+    }
+}
+
+fn draw_volume_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
+    let stroke = scale_px(START_GLYPH_STROKE, dpi).max(2);
+    let cx = (rect.left + rect.right) / 2 - scale_px(2, dpi);
+    let cy = (rect.top + rect.bottom) / 2;
+    unsafe {
+        let brush = CreateSolidBrush(COLORREF(color));
+        let pen = CreatePen(PS_SOLID, stroke, COLORREF(color));
+        let old_brush = SelectObject(hdc, brush.into());
+        let old_pen = SelectObject(hdc, pen.into());
+        let speaker = [
+            windows::Win32::Foundation::POINT {
+                x: cx - scale_px(6, dpi),
+                y: cy - scale_px(3, dpi),
+            },
+            windows::Win32::Foundation::POINT {
+                x: cx - scale_px(2, dpi),
+                y: cy - scale_px(3, dpi),
+            },
+            windows::Win32::Foundation::POINT {
+                x: cx + scale_px(2, dpi),
+                y: cy - scale_px(6, dpi),
+            },
+            windows::Win32::Foundation::POINT {
+                x: cx + scale_px(2, dpi),
+                y: cy + scale_px(6, dpi),
+            },
+            windows::Win32::Foundation::POINT {
+                x: cx - scale_px(2, dpi),
+                y: cy + scale_px(3, dpi),
+            },
+            windows::Win32::Foundation::POINT {
+                x: cx - scale_px(6, dpi),
+                y: cy + scale_px(3, dpi),
+            },
+        ];
+        let _ = Polygon(hdc, &speaker);
+        let _ = Arc(
+            hdc,
+            cx + scale_px(2, dpi),
+            cy - scale_px(5, dpi),
+            cx + scale_px(10, dpi),
+            cy + scale_px(5, dpi),
+            cx + scale_px(8, dpi),
+            cy - scale_px(4, dpi),
+            cx + scale_px(8, dpi),
+            cy + scale_px(4, dpi),
+        );
+        SelectObject(hdc, old_brush);
+        SelectObject(hdc, old_pen);
+        let _ = DeleteObject(brush.into());
+        let _ = DeleteObject(pen.into());
+    }
+}
+
+fn draw_battery_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
+    let stroke = scale_px(START_GLYPH_STROKE, dpi).max(2);
+    let body = RECT {
+        left: rect.left + scale_px(4, dpi),
+        top: rect.top + scale_px(7, dpi),
+        right: rect.right - scale_px(6, dpi),
+        bottom: rect.bottom - scale_px(7, dpi),
+    };
+    unsafe {
+        let brush = GetStockObject(NULL_BRUSH);
+        let pen = CreatePen(PS_SOLID, stroke, COLORREF(color));
+        let old_brush = SelectObject(hdc, brush);
+        let old_pen = SelectObject(hdc, pen.into());
+        let _ = RoundRect(
+            hdc,
+            body.left,
+            body.top,
+            body.right,
+            body.bottom,
+            scale_px(2, dpi),
+            scale_px(2, dpi),
+        );
+        let fill = RECT {
+            left: body.left + scale_px(2, dpi),
+            top: body.top + scale_px(2, dpi),
+            right: body.left + scale_px(10, dpi),
+            bottom: body.bottom - scale_px(2, dpi),
+        };
+        drop_fill(hdc, &fill, color);
+        let nub = RECT {
+            left: body.right,
+            top: body.top + scale_px(3, dpi),
+            right: body.right + scale_px(2, dpi),
+            bottom: body.bottom - scale_px(3, dpi),
+        };
+        drop_fill(hdc, &nub, color);
+        SelectObject(hdc, old_brush);
+        SelectObject(hdc, old_pen);
+        let _ = DeleteObject(pen.into());
+    }
+}
+
+fn drop_fill(hdc: HDC, rect: &RECT, color: u32) {
+    fill(hdc, rect, color);
 }
 
 fn draw_power_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
