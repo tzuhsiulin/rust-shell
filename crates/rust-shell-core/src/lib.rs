@@ -22,7 +22,7 @@ pub mod window_filter;
 
 pub use all_apps::{
     all_apps_group, all_apps_groups, all_apps_rows, jump_keys, sort_all_apps_indices, AllAppsGroup,
-    AllAppsRow,
+    AllAppsRow, JUMP_LATIN_COUNT, ZHUYIN_JUMP,
 };
 pub use clock::{format_taskbar_date, format_taskbar_time};
 pub use crash::{CrashDecision, CrashPolicy, CrashTracker};

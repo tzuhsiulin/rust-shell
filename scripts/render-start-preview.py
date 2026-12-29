@@ -65,6 +65,7 @@ ZHUYIN = {
     "步": "ㄅ", "畫": "ㄏ", "字": "ㄗ", "遠": "ㄩ", "磁": "ㄘ", "資": "ㄗ",
 }
 ZHUYIN_ORDER = "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦ"
+ZHUYIN_JUMP = "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄧㄨㄩ"
 
 
 def group_all_apps(names: list[str]) -> list[tuple[str, list[str]]]:
@@ -137,6 +138,7 @@ def render_panel(
     draw = ImageDraw.Draw(image)
     body = font(14)
     caption = font(12)
+    jump = font(16)
     searching = bool(query)
     search = [16, 16, 464, 56]
     draw.rounded_rectangle(search, radius=4, fill=muted, outline=accent if focus == "search" else muted, width=2)
@@ -191,20 +193,38 @@ def render_panel(
         grouped = group_all_apps(listed)
         content_top = y
         if jump_open:
-            keys = [chr(code) for code in range(ord("A"), ord("Z") + 1)]
+            latin = [chr(code) for code in range(ord("A"), ord("Z") + 1)]
             present = {header for header, _ in grouped}
-            keys.extend(ch for ch in ZHUYIN_ORDER if ch in present)
+            zhuyin = list(ZHUYIN_JUMP) + ["#"]
             cols = 8
-            key = 32
-            panel_h = 16 + ((len(keys) + cols - 1) // cols) * key
-            draw.rounded_rectangle([16, y, 464, y + panel_h], radius=4, fill=muted)
-            for index, label in enumerate(keys):
-                col, row = index % cols, index // cols
-                left = 24 + col * key
-                top = y + 8 + row * key
-                active = label in present
-                color = fg if active else ((120, 120, 120) if dark else (168, 168, 168))
-                draw.text((left + 14, top + 14), label, fill=color, font=caption, anchor="mm")
+            key_h = 32
+            inset = 8
+            cell_w = (464 - 16 - inset * 2) // cols
+            latin_rows = (len(latin) + cols - 1) // cols
+            zhuyin_rows = (len(zhuyin) + cols - 1) // cols
+            panel_h = inset * 2 + latin_rows * key_h + 9 + zhuyin_rows * key_h
+            panel = [16, y, 464, y + panel_h]
+            shadow = Image.new("RGBA", image.size, (0, 0, 0, 0))
+            shade = Image.new("RGBA", (panel[2] - panel[0], panel[3] - panel[1]), (0, 0, 0, 70 if dark else 46))
+            mask = Image.new("L", shade.size, 0)
+            ImageDraw.Draw(mask).rounded_rectangle([0, 0, shade.size[0] - 1, shade.size[1] - 1], radius=8, fill=255)
+            shadow.paste(shade, (panel[0] + 1, panel[1] + 4), mask)
+            shadow = shadow.filter(ImageFilter.GaussianBlur(8))
+            image = Image.alpha_composite(image, shadow)
+            draw = ImageDraw.Draw(image)
+            draw.rounded_rectangle(panel, radius=8, fill=muted, outline=stroke)
+            def paint_keys(labels: list[str], origin_y: int) -> None:
+                for index, label in enumerate(labels):
+                    col, row = index % cols, index // cols
+                    left = 16 + inset + col * cell_w
+                    top = origin_y + row * key_h
+                    active = label in present
+                    color = fg if active else subtle
+                    draw.text((left + cell_w / 2, top + key_h / 2), label, fill=color, font=jump, anchor="mm")
+            paint_keys(latin, y + inset)
+            divider_y = y + inset + latin_rows * key_h + 4
+            draw.line([(24, divider_y), (456, divider_y)], fill=stroke, width=1)
+            paint_keys(zhuyin, divider_y + 5)
         else:
             for header, names in grouped:
                 if y + 28 > height - 56 - 8:

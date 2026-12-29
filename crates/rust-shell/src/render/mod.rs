@@ -48,6 +48,13 @@ impl EffectsLayer for ShellEffects {
         }
     }
 
+    fn play_jump_grid(&mut self, opening: bool) -> Result<(), String> {
+        match self {
+            Self::Composition(engine) => engine.play_jump_grid(opening),
+            Self::Null(engine) => engine.play_jump_grid(opening),
+        }
+    }
+
     fn play_hover_glow(&mut self) -> Result<(), String> {
         match self {
             Self::Composition(engine) => engine.play_hover_glow(),

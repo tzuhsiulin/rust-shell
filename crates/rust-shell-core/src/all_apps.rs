@@ -16,6 +16,14 @@ pub const ZHUYIN_GROUPS: &[char] = &[
     'ㄢ', 'ㄣ', 'ㄤ', 'ㄥ', 'ㄦ',
 ];
 
+/// Jump-grid Bopomofo keys: 21 initials plus the zero-initial medials.
+pub const ZHUYIN_JUMP: &[char] = &[
+    'ㄅ', 'ㄆ', 'ㄇ', 'ㄈ', 'ㄉ', 'ㄊ', 'ㄋ', 'ㄌ', 'ㄍ', 'ㄎ', 'ㄏ', 'ㄐ', 'ㄑ', 'ㄒ', 'ㄓ', 'ㄔ',
+    'ㄕ', 'ㄖ', 'ㄗ', 'ㄘ', 'ㄙ', 'ㄧ', 'ㄨ', 'ㄩ',
+];
+
+pub const JUMP_LATIN_COUNT: usize = 26;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AllAppsGroup {
     Other,
@@ -130,11 +138,17 @@ pub fn all_apps_groups(rows: &[AllAppsRow]) -> Vec<AllAppsGroup> {
 
 pub fn jump_keys(present: &[AllAppsGroup]) -> Vec<AllAppsGroup> {
     let mut keys: Vec<AllAppsGroup> = ('A'..='Z').map(AllAppsGroup::Latin).collect();
-    for initial in ZHUYIN_GROUPS {
+    for initial in ZHUYIN_JUMP {
         keys.push(AllAppsGroup::Zhuyin(*initial));
     }
+    for group in present {
+        if let AllAppsGroup::Zhuyin(initial) = group {
+            if !ZHUYIN_JUMP.contains(initial) {
+                keys.push(*group);
+            }
+        }
+    }
     keys.push(AllAppsGroup::Other);
-    keys.retain(|key| present.contains(key) || matches!(key, AllAppsGroup::Latin(_)));
     keys
 }
 
@@ -185,6 +199,31 @@ mod tests {
         assert_eq!(names[visible[2]], "剪取工具");
         assert_eq!(names[visible[3]], "記事本");
         assert_eq!(names[visible[4]], "字元對應表");
+    }
+
+    #[test]
+    fn jump_keys_keep_empty_bopomofo_and_latin() {
+        let keys = jump_keys(&[AllAppsGroup::Latin('M'), AllAppsGroup::Zhuyin('ㄇ')]);
+        assert_eq!(
+            keys.iter()
+                .filter(|key| matches!(key, AllAppsGroup::Latin(_)))
+                .count(),
+            26
+        );
+        for initial in ZHUYIN_JUMP {
+            assert!(keys.contains(&AllAppsGroup::Zhuyin(*initial)));
+        }
+        assert!(keys.contains(&AllAppsGroup::Zhuyin('ㄆ')));
+        assert!(keys.contains(&AllAppsGroup::Other));
+        assert_eq!(&keys[..JUMP_LATIN_COUNT], &('A'..='Z').map(AllAppsGroup::Latin).collect::<Vec<_>>());
+        let zhuyin: Vec<char> = keys
+            .iter()
+            .filter_map(|key| match key {
+                AllAppsGroup::Zhuyin(initial) => Some(*initial),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(&zhuyin[..ZHUYIN_JUMP.len()], ZHUYIN_JUMP);
     }
 
     #[test]

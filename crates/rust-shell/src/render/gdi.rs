@@ -59,6 +59,7 @@ pub struct StartPaint<'a> {
     pub all_apps: bool,
     pub scroll: i32,
     pub jump_open: bool,
+    pub jump_progress: f32,
     pub scrollbar_visible: bool,
     pub rows: &'a [rust_shell_core::AllAppsRow],
     pub user_name: &'a str,
@@ -373,31 +374,58 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
             SelectObject(hdc, body.into());
             SetTextColor(hdc, COLORREF(paint.theme.foreground));
             if paint.jump_open {
-                fill_round(hdc, &to_win(scene.jump_panel), paint.theme.muted, paint.dpi);
+                let jump_font = ui_font(
+                    paint.dpi,
+                    TYPE_BODY,
+                    FW_NORMAL.0 as i32,
+                    "Microsoft JhengHei UI",
+                );
+                SelectObject(hdc, jump_font.into());
+                let progress = paint.jump_progress.clamp(0.0, 1.0);
+                let panel = scale_rect_center(to_win(scene.jump_panel), 0.96 + 0.04 * progress);
+                fill_round_radius(hdc, &panel, paint.theme.muted, paint.dpi, 8);
+                stroke_round_rect(hdc, &panel, hairline_color(paint.theme), paint.dpi, 8);
                 let keys =
                     rust_shell_core::jump_keys(&rust_shell_core::all_apps_groups(paint.rows));
+                let present_groups = rust_shell_core::all_apps_groups(paint.rows);
+                if scene.jump_divider.height() > 0 {
+                    fill(
+                        hdc,
+                        &scale_rect_center(to_win(scene.jump_divider), 0.96 + 0.04 * progress),
+                        hairline_color(paint.theme),
+                    );
+                }
                 for (index, slot) in scene.jump_keys.iter().enumerate() {
-                    let key = to_win(*slot);
+                    let key = scale_rect_center(to_win(*slot), 0.96 + 0.04 * progress);
                     let present = keys
                         .get(index)
-                        .map(|group| rust_shell_core::all_apps_groups(paint.rows).contains(group))
+                        .map(|group| present_groups.contains(group))
                         .unwrap_or(false);
-                    if paint.hover == Some(HitTarget::JumpKey(index)) {
+                    if present && paint.hover == Some(HitTarget::JumpKey(index)) {
                         fill_round(hdc, &key, paint.theme.hover, paint.dpi);
                     }
+                    let color = if present {
+                        paint.theme.foreground
+                    } else {
+                        paint.theme.subtle
+                    };
                     SetTextColor(
                         hdc,
-                        COLORREF(if present {
-                            paint.theme.foreground
-                        } else {
-                            paint.theme.subtle
-                        }),
+                        COLORREF(mix(
+                            paint.theme.muted,
+                            color,
+                            (progress * 255.0) as u32,
+                        )),
                     );
                     if let Some(group) = keys.get(index) {
                         draw_label(hdc, key, &group.label(), true);
                     }
-                    hits.push((key, HitTarget::JumpKey(index)));
+                    if present {
+                        hits.push((key, HitTarget::JumpKey(index)));
+                    }
                 }
+                SelectObject(hdc, body.into());
+                let _ = DeleteObject(jump_font.into());
             } else {
                 let mut header_index = 0usize;
                 let mut item_index = 0usize;
@@ -1149,8 +1177,21 @@ fn stroke_round_rect_width(
     }
 }
 
-fn fill_round(hdc: HDC, rect: &RECT, color: u32, dpi: u32) {
-    let radius = scale_px(4, dpi);
+fn scale_rect_center(rect: RECT, scale: f32) -> RECT {
+    let cx = (rect.left + rect.right) as f32 / 2.0;
+    let cy = (rect.top + rect.bottom) as f32 / 2.0;
+    let hw = (rect.right - rect.left) as f32 * scale / 2.0;
+    let hh = (rect.bottom - rect.top) as f32 * scale / 2.0;
+    RECT {
+        left: (cx - hw).round() as i32,
+        top: (cy - hh).round() as i32,
+        right: (cx + hw).round() as i32,
+        bottom: (cy + hh).round() as i32,
+    }
+}
+
+fn fill_round_radius(hdc: HDC, rect: &RECT, color: u32, dpi: u32, radius_px: i32) {
+    let radius = scale_px(radius_px, dpi);
     unsafe {
         let brush = CreateSolidBrush(COLORREF(color));
         let pen = CreatePen(PS_SOLID, 1, COLORREF(color));
@@ -1170,6 +1211,10 @@ fn fill_round(hdc: HDC, rect: &RECT, color: u32, dpi: u32) {
         let _ = DeleteObject(brush.into());
         let _ = DeleteObject(pen.into());
     }
+}
+
+fn fill_round(hdc: HDC, rect: &RECT, color: u32, dpi: u32) {
+    fill_round_radius(hdc, rect, color, dpi, 4);
 }
 
 fn draw_label(hdc: HDC, mut rect: RECT, text: &str, center: bool) {

@@ -77,6 +77,7 @@ pub trait EffectsLayer {
     fn settings(&self) -> EffectSettings;
     fn attach_functional_window(&mut self, hwnd_bits: isize) -> Result<(), String>;
     fn play_popover_open(&mut self) -> Result<(), String>;
+    fn play_jump_grid(&mut self, opening: bool) -> Result<(), String>;
     fn play_hover_glow(&mut self) -> Result<(), String>;
     fn play_dock_magnify(&mut self) -> Result<(), String>;
 }
@@ -103,6 +104,10 @@ impl EffectsLayer for NullEffects {
     }
 
     fn play_popover_open(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn play_jump_grid(&mut self, _opening: bool) -> Result<(), String> {
         Ok(())
     }
 

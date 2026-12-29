@@ -267,6 +267,7 @@ pub struct StartScene {
     pub scrollbar_track: Rect,
     pub scrollbar_thumb: Rect,
     pub jump_panel: Rect,
+    pub jump_divider: Rect,
     pub jump_keys: Vec<Rect>,
     pub footer: Rect,
     pub user: Rect,
@@ -591,26 +592,53 @@ pub fn start_scene(width: i32, height: i32, dpi: u32, view: StartView) -> StartS
     };
     let jump_keys_list = crate::all_apps::jump_keys(&crate::all_apps::all_apps_groups(&rows));
     let jump_cols = 8;
-    let jump_key = scale_px(32, dpi);
-    let jump_rows = ((jump_keys_list.len() as i32) + jump_cols - 1) / jump_cols;
+    let jump_key_h = scale_px(32, dpi);
+    let jump_inset = scale_px(8, dpi);
+    let latin_rows = (crate::all_apps::JUMP_LATIN_COUNT as i32 + jump_cols - 1) / jump_cols;
+    let zhuyin_count = jump_keys_list
+        .len()
+        .saturating_sub(crate::all_apps::JUMP_LATIN_COUNT) as i32;
+    let zhuyin_rows = (zhuyin_count + jump_cols - 1) / jump_cols;
+    let divider_h = scale_px(9, dpi);
     let jump_panel = Rect {
         left: pad,
         top: list_top,
         right: width - pad,
-        bottom: list_top + scale_px(16, dpi) + jump_rows * jump_key,
+        bottom: list_top
+            + jump_inset * 2
+            + latin_rows * jump_key_h
+            + divider_h
+            + zhuyin_rows * jump_key_h,
+    };
+    let jump_divider = Rect {
+        left: jump_panel.left + jump_inset,
+        top: jump_panel.top + jump_inset + latin_rows * jump_key_h + scale_px(4, dpi),
+        right: jump_panel.right - jump_inset,
+        bottom: jump_panel.top + jump_inset + latin_rows * jump_key_h + scale_px(5, dpi),
     };
     let mut jump_key_rects = Vec::new();
     if jump_open {
+        let cell_w = ((jump_panel.width() - jump_inset * 2) / jump_cols).max(1);
         for index in 0..jump_keys_list.len() {
-            let col = (index as i32) % jump_cols;
-            let row = (index as i32) / jump_cols;
-            let left = jump_panel.left + scale_px(8, dpi) + col * jump_key;
-            let top = jump_panel.top + scale_px(8, dpi) + row * jump_key;
+            let latin = index < crate::all_apps::JUMP_LATIN_COUNT;
+            let local = if latin {
+                index as i32
+            } else {
+                (index - crate::all_apps::JUMP_LATIN_COUNT) as i32
+            };
+            let col = local % jump_cols;
+            let row = local / jump_cols;
+            let left = jump_panel.left + jump_inset + col * cell_w;
+            let top = if latin {
+                jump_panel.top + jump_inset + row * jump_key_h
+            } else {
+                jump_divider.bottom + scale_px(4, dpi) + row * jump_key_h
+            };
             jump_key_rects.push(Rect {
                 left,
                 top,
-                right: left + jump_key - scale_px(4, dpi),
-                bottom: top + jump_key - scale_px(4, dpi),
+                right: left + cell_w,
+                bottom: top + jump_key_h,
             });
         }
     }
@@ -666,6 +694,16 @@ pub fn start_scene(width: i32, height: i32, dpi: u32, view: StartView) -> StartS
         },
         jump_panel: if jump_open {
             jump_panel
+        } else {
+            Rect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            }
+        },
+        jump_divider: if jump_open {
+            jump_divider
         } else {
             Rect {
                 left: 0,
@@ -916,6 +954,23 @@ mod tests {
         assert!(scene.back.height() >= 32);
         assert!(!scene.jump_keys.is_empty());
         assert!(scene.groups[0].top >= scene.back.bottom);
+        assert!(scene.jump_panel.width() >= 480 - 32);
+        assert_eq!(scene.jump_keys.len(), rust_shell_jump_key_count());
+        let first = scene.jump_keys[0];
+        let eighth = scene.jump_keys[7];
+        assert_eq!(eighth.right - first.left, scene.jump_panel.width() - 16);
+        assert!(scene.jump_divider.top >= scene.jump_keys[25].bottom);
+        assert!(scene.jump_keys[26].top >= scene.jump_divider.bottom);
+    }
+
+    fn rust_shell_jump_key_count() -> usize {
+        crate::all_apps::jump_keys(&[
+            crate::all_apps::AllAppsGroup::Latin('M'),
+            crate::all_apps::AllAppsGroup::Latin('W'),
+            crate::all_apps::AllAppsGroup::Zhuyin('ㄐ'),
+            crate::all_apps::AllAppsGroup::Zhuyin('ㄕ'),
+        ])
+        .len()
     }
 
     #[test]

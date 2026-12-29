@@ -8,7 +8,8 @@
 
 use rust_shell_core::{EffectSettings, EffectsLayer, MaterialSurface};
 use windows::core::Interface;
-use windows::Foundation::Numerics::Vector2;
+use windows::Foundation::Numerics::{Vector2, Vector3};
+use windows::Foundation::TimeSpan;
 use windows::System::DispatcherQueueController;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{Compositor, SpriteVisual};
@@ -25,6 +26,7 @@ pub struct CompositionEffects {
     compositor: Compositor,
     targets: Vec<DesktopWindowTarget>,
     _visuals: Vec<SpriteVisual>,
+    jump_visual: Option<SpriteVisual>,
 }
 
 impl CompositionEffects {
@@ -43,6 +45,7 @@ impl CompositionEffects {
                 compositor,
                 targets: Vec::new(),
                 _visuals: Vec::new(),
+                jump_visual: None,
             })
         }
     }
@@ -98,6 +101,92 @@ impl EffectsLayer for CompositionEffects {
             return Ok(());
         }
         // Stub: ScalarKeyFrameAnimation on the Start popup visual.
+        Ok(())
+    }
+
+    fn play_jump_grid(&mut self, opening: bool) -> Result<(), String> {
+        if !self.settings.allow_animation() {
+            return Ok(());
+        }
+        let visual = if let Some(visual) = self.jump_visual.clone() {
+            visual
+        } else {
+            let visual = self
+                .compositor
+                .CreateSpriteVisual()
+                .map_err(|e| e.to_string())?;
+            visual
+                .SetSize(Vector2 { x: 1.0, y: 1.0 })
+                .map_err(|e| e.to_string())?;
+            self.jump_visual = Some(visual.clone());
+            visual
+        };
+        let duration = TimeSpan {
+            duration: 150 * 10_000,
+        };
+        let fade = self
+            .compositor
+            .CreateScalarKeyFrameAnimation()
+            .map_err(|e| e.to_string())?;
+        fade.SetDuration(duration).map_err(|e| e.to_string())?;
+        let scale = self
+            .compositor
+            .CreateVector3KeyFrameAnimation()
+            .map_err(|e| e.to_string())?;
+        scale.SetDuration(duration).map_err(|e| e.to_string())?;
+        if opening {
+            fade.InsertKeyFrame(0.0, 0.0).map_err(|e| e.to_string())?;
+            fade.InsertKeyFrame(1.0, 1.0).map_err(|e| e.to_string())?;
+            scale
+                .InsertKeyFrame(
+                    0.0,
+                    Vector3 {
+                        x: 0.96,
+                        y: 0.96,
+                        z: 1.0,
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+            scale
+                .InsertKeyFrame(
+                    1.0,
+                    Vector3 {
+                        x: 1.0,
+                        y: 1.0,
+                        z: 1.0,
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+        } else {
+            fade.InsertKeyFrame(0.0, 1.0).map_err(|e| e.to_string())?;
+            fade.InsertKeyFrame(1.0, 0.0).map_err(|e| e.to_string())?;
+            scale
+                .InsertKeyFrame(
+                    0.0,
+                    Vector3 {
+                        x: 1.0,
+                        y: 1.0,
+                        z: 1.0,
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+            scale
+                .InsertKeyFrame(
+                    1.0,
+                    Vector3 {
+                        x: 0.96,
+                        y: 0.96,
+                        z: 1.0,
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        visual
+            .StartAnimation(&windows::core::HSTRING::from("Opacity"), &fade)
+            .map_err(|e| e.to_string())?;
+        visual
+            .StartAnimation(&windows::core::HSTRING::from("Scale"), &scale)
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 

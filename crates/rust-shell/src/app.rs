@@ -61,6 +61,8 @@ struct AppState {
     power_open: bool,
     all_apps: bool,
     jump_open: bool,
+    jump_closing: bool,
+    jump_anim_ms: u32,
     start_scroll: i32,
     start_scroll_target: i32,
     scrollbar_visible: bool,
@@ -421,6 +423,8 @@ fn open_start() -> windows::core::Result<()> {
             state.power_open = false;
             state.all_apps = false;
             state.jump_open = false;
+            state.jump_closing = false;
+            state.jump_anim_ms = 150;
             state.start_scroll = 0;
             state.start_scroll_target = 0;
             state.start_hover = None;
@@ -651,6 +655,7 @@ unsafe extern "system" fn start_proc(
                         all_apps: state.all_apps,
                         scroll: state.start_scroll,
                         jump_open: state.jump_open,
+                        jump_progress: jump_progress(&state),
                         scrollbar_visible: state.scrollbar_visible,
                         rows: &rows,
                         user_name: &state.user_name,
@@ -716,6 +721,8 @@ unsafe extern "system" fn start_proc(
         0x0113 => {
             if wparam.0 == 3 {
                 hide_scrollbar(hwnd);
+            } else if wparam.0 == 4 {
+                jump_anim_tick(hwnd);
             } else {
                 start_scroll_tick(hwnd);
             }
@@ -762,6 +769,8 @@ fn start_click(x: i32, y: i32) {
                 let mut state = state.borrow_mut();
                 state.all_apps = true;
                 state.jump_open = false;
+                state.jump_closing = false;
+                state.jump_anim_ms = 150;
                 state.start_scroll = 0;
                 state.start_scroll_target = 0;
                 state.start_focus = StartFocus::Item(0);
@@ -780,6 +789,8 @@ fn start_click(x: i32, y: i32) {
                 let mut state = state.borrow_mut();
                 state.all_apps = false;
                 state.jump_open = false;
+                state.jump_closing = false;
+                state.jump_anim_ms = 150;
                 state.start_scroll = 0;
                 state.start_scroll_target = 0;
                 state.start_focus = StartFocus::AllApps;
@@ -796,10 +807,7 @@ fn start_click(x: i32, y: i32) {
         Some(HitTarget::GroupHeader(_)) => {
             STATE.with(|state| {
                 let mut state = state.borrow_mut();
-                state.jump_open = true;
-                if state.start != 0 {
-                    invalidate(HWND(state.start as *mut _));
-                }
+                open_jump(&mut state);
             });
         }
         Some(HitTarget::JumpKey(index)) => {
@@ -813,17 +821,16 @@ fn start_click(x: i32, y: i32) {
                 let rows = all_apps_rows(&names, &state.start_visible);
                 let keys = jump_keys(&rust_shell_core::all_apps_groups(&rows));
                 if let Some(group) = keys.get(index).copied() {
-                    state.start_scroll = scroll_to_group(&rows, group);
-                    state.start_scroll_target = state.start_scroll;
-                    let start = state.start;
-                    if start != 0 {
-                        show_scrollbar(&mut state, HWND(start as *mut _));
+                    if rust_shell_core::all_apps_groups(&rows).contains(&group) {
+                        state.start_scroll = scroll_to_group(&rows, group);
+                        state.start_scroll_target = state.start_scroll;
+                        let start = state.start;
+                        if start != 0 {
+                            show_scrollbar(&mut state, HWND(start as *mut _));
+                        }
                     }
                 }
-                state.jump_open = false;
-                if state.start != 0 {
-                    invalidate(HWND(state.start as *mut _));
-                }
+                close_jump(&mut state);
             });
         }
         Some(HitTarget::Power) => {
@@ -895,11 +902,7 @@ fn start_key(vk: u32) {
                 STATE.with(|state| (state.borrow().all_apps, state.borrow().jump_open));
             if jump_open {
                 STATE.with(|state| {
-                    let mut state = state.borrow_mut();
-                    state.jump_open = false;
-                    if state.start != 0 {
-                        invalidate(HWND(state.start as *mut _));
-                    }
+                    close_jump(&mut state.borrow_mut());
                 });
             } else if all_apps {
                 start_click_target(HitTarget::Back);
@@ -946,6 +949,98 @@ fn show_scrollbar(state: &mut AppState, hwnd: HWND) {
     unsafe {
         let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(hwnd), 3, 800, None);
     }
+}
+
+fn jump_progress(state: &AppState) -> f32 {
+    let t = (state.jump_anim_ms.min(150) as f32) / 150.0;
+    if state.jump_closing {
+        1.0 - t
+    } else {
+        t
+    }
+}
+
+fn jump_allows_animation(state: &AppState) -> bool {
+    state
+        .effects
+        .as_ref()
+        .map(|effects| effects.settings().allow_animation())
+        .unwrap_or(false)
+}
+
+fn open_jump(state: &mut AppState) {
+    state.jump_open = true;
+    state.jump_closing = false;
+    if jump_allows_animation(state) {
+        state.jump_anim_ms = 0;
+        if let Some(effects) = state.effects.as_mut() {
+            let _ = effects.play_jump_grid(true);
+        }
+        if state.start != 0 {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(
+                    Some(HWND(state.start as *mut _)),
+                    4,
+                    16,
+                    None,
+                );
+            }
+        }
+    } else {
+        state.jump_anim_ms = 150;
+    }
+    if state.start != 0 {
+        invalidate(HWND(state.start as *mut _));
+    }
+}
+
+fn close_jump(state: &mut AppState) {
+    if !state.jump_open {
+        return;
+    }
+    if jump_allows_animation(state) {
+        state.jump_closing = true;
+        state.jump_anim_ms = 0;
+        if let Some(effects) = state.effects.as_mut() {
+            let _ = effects.play_jump_grid(false);
+        }
+        if state.start != 0 {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(
+                    Some(HWND(state.start as *mut _)),
+                    4,
+                    16,
+                    None,
+                );
+            }
+            invalidate(HWND(state.start as *mut _));
+        }
+    } else {
+        state.jump_open = false;
+        state.jump_closing = false;
+        state.jump_anim_ms = 150;
+        if state.start != 0 {
+            invalidate(HWND(state.start as *mut _));
+        }
+    }
+}
+
+fn jump_anim_tick(hwnd: HWND) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        state.jump_anim_ms = state.jump_anim_ms.saturating_add(16);
+        if state.jump_anim_ms >= 150 {
+            state.jump_anim_ms = 150;
+            if state.jump_closing {
+                state.jump_open = false;
+                state.jump_closing = false;
+            }
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(hwnd), 4);
+            }
+        }
+        invalidate(hwnd);
+    });
 }
 
 fn hide_scrollbar(hwnd: HWND) {
@@ -1111,6 +1206,8 @@ fn start_click_target(target: HitTarget) {
                 let mut state = state.borrow_mut();
                 state.all_apps = true;
                 state.jump_open = false;
+                state.jump_closing = false;
+                state.jump_anim_ms = 150;
                 state.start_scroll = 0;
                 state.start_scroll_target = 0;
                 state.start_focus = StartFocus::Item(0);
@@ -1129,6 +1226,8 @@ fn start_click_target(target: HitTarget) {
                 let mut state = state.borrow_mut();
                 state.all_apps = false;
                 state.jump_open = false;
+                state.jump_closing = false;
+                state.jump_anim_ms = 150;
                 state.start_scroll = 0;
                 state.start_scroll_target = 0;
                 state.start_focus = StartFocus::AllApps;
