@@ -104,6 +104,7 @@ pub enum StartFocus {
     Restart,
     ShutDown,
     LaunchExplorer,
+    JumpKey(usize),
 }
 
 impl StartFocus {
@@ -122,6 +123,7 @@ impl StartFocus {
             Self::Restart => Self::ShutDown,
             Self::ShutDown => Self::LaunchExplorer,
             Self::LaunchExplorer => Self::Search,
+            Self::JumpKey(_) => Self::Back,
         }
     }
 
@@ -145,6 +147,7 @@ impl StartFocus {
             Self::Restart => Self::LogOff,
             Self::ShutDown => Self::Restart,
             Self::LaunchExplorer => Self::ShutDown,
+            Self::JumpKey(_) => Self::Back,
         }
     }
 }

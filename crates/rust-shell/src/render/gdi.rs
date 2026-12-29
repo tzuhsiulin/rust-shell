@@ -392,6 +392,12 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
                     FW_NORMAL.0 as i32,
                     "Microsoft JhengHei UI",
                 );
+                let jump_font_strong = ui_font(
+                    paint.dpi,
+                    TYPE_BODY,
+                    FW_SEMIBOLD.0 as i32,
+                    "Microsoft JhengHei UI",
+                );
                 SelectObject(hdc, jump_font.into());
                 let progress = paint.jump_progress.clamp(0.0, 1.0);
                 let panel = scale_rect_center(to_win(scene.jump_panel), 0.96 + 0.04 * progress);
@@ -413,21 +419,43 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
                         .get(index)
                         .map(|group| present_groups.contains(group))
                         .unwrap_or(false);
-                    if present && paint.hover == Some(HitTarget::JumpKey(index)) {
-                        fill_round(hdc, &key, paint.theme.hover, paint.dpi);
+                    let focused = paint.focus == StartFocus::JumpKey(index);
+                    if present
+                        && (focused
+                            || paint.hover == Some(HitTarget::JumpKey(index))
+                            || paint.pressed == Some(HitTarget::JumpKey(index)))
+                    {
+                        fill_round(
+                            hdc,
+                            &key,
+                            if paint.pressed == Some(HitTarget::JumpKey(index)) {
+                                paint.theme.pressed
+                            } else {
+                                paint.theme.hover
+                            },
+                            paint.dpi,
+                        );
                     }
+                    SelectObject(
+                        hdc,
+                        if present {
+                            jump_font_strong.into()
+                        } else {
+                            jump_font.into()
+                        },
+                    );
                     let color = if present {
                         paint.theme.foreground
                     } else {
-                        paint.theme.subtle
+                        mix(
+                            paint.theme.muted,
+                            paint.theme.foreground,
+                            rust_shell_core::JUMP_EMPTY_ALPHA,
+                        )
                     };
                     SetTextColor(
                         hdc,
-                        COLORREF(mix(
-                            paint.theme.muted,
-                            color,
-                            (progress * 255.0) as u32,
-                        )),
+                        COLORREF(mix(paint.theme.muted, color, (progress * 255.0) as u32)),
                     );
                     if let Some(group) = keys.get(index) {
                         draw_label(hdc, key, &group.label(), true);
@@ -438,6 +466,7 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
                 }
                 SelectObject(hdc, body.into());
                 let _ = DeleteObject(jump_font.into());
+                let _ = DeleteObject(jump_font_strong.into());
             } else {
                 let mut header_index = 0usize;
                 let mut item_index = 0usize;

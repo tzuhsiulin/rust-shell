@@ -23,6 +23,8 @@ pub const ZHUYIN_JUMP: &[char] = &[
 ];
 
 pub const JUMP_LATIN_COUNT: usize = 26;
+pub const JUMP_LATIN_BLOCK: usize = JUMP_LATIN_COUNT + 1;
+pub const JUMP_EMPTY_ALPHA: u32 = 97;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AllAppsGroup {
@@ -138,6 +140,7 @@ pub fn all_apps_groups(rows: &[AllAppsRow]) -> Vec<AllAppsGroup> {
 
 pub fn jump_keys(present: &[AllAppsGroup]) -> Vec<AllAppsGroup> {
     let mut keys: Vec<AllAppsGroup> = ('A'..='Z').map(AllAppsGroup::Latin).collect();
+    keys.push(AllAppsGroup::Other);
     for initial in ZHUYIN_JUMP {
         keys.push(AllAppsGroup::Zhuyin(*initial));
     }
@@ -148,8 +151,39 @@ pub fn jump_keys(present: &[AllAppsGroup]) -> Vec<AllAppsGroup> {
             }
         }
     }
-    keys.push(AllAppsGroup::Other);
     keys
+}
+
+pub fn jump_key_enabled(keys: &[AllAppsGroup], present: &[AllAppsGroup], index: usize) -> bool {
+    keys.get(index).is_some_and(|group| present.contains(group))
+}
+
+pub fn next_enabled_jump_key(
+    keys: &[AllAppsGroup],
+    present: &[AllAppsGroup],
+    current: Option<usize>,
+    forward: bool,
+) -> Option<usize> {
+    if keys.is_empty() {
+        return None;
+    }
+    let len = keys.len();
+    let start = match current {
+        Some(index) => index % len,
+        None if forward => len - 1,
+        None => 0,
+    };
+    for step in 1..=len {
+        let index = if forward {
+            (start + step) % len
+        } else {
+            (start + len - (step % len)) % len
+        };
+        if jump_key_enabled(keys, present, index) {
+            return Some(index);
+        }
+    }
+    None
 }
 
 /// Keep the existing A-Z helper available for search results.
@@ -215,7 +249,13 @@ mod tests {
         }
         assert!(keys.contains(&AllAppsGroup::Zhuyin('ㄆ')));
         assert!(keys.contains(&AllAppsGroup::Other));
-        assert_eq!(&keys[..JUMP_LATIN_COUNT], &('A'..='Z').map(AllAppsGroup::Latin).collect::<Vec<_>>());
+        assert_eq!(
+            &keys[..JUMP_LATIN_COUNT],
+            &('A'..='Z').map(AllAppsGroup::Latin).collect::<Vec<_>>()
+        );
+        assert_eq!(keys[JUMP_LATIN_COUNT], AllAppsGroup::Other);
+        assert_eq!(JUMP_LATIN_BLOCK, 27);
+        assert_eq!(keys[JUMP_LATIN_BLOCK], AllAppsGroup::Zhuyin('ㄅ'));
         let zhuyin: Vec<char> = keys
             .iter()
             .filter_map(|key| match key {
@@ -224,6 +264,35 @@ mod tests {
             })
             .collect();
         assert_eq!(&zhuyin[..ZHUYIN_JUMP.len()], ZHUYIN_JUMP);
+    }
+
+    #[test]
+    fn jump_focus_skips_empty_keys() {
+        let present = [
+            AllAppsGroup::Latin('M'),
+            AllAppsGroup::Latin('S'),
+            AllAppsGroup::Latin('W'),
+        ];
+        let keys = jump_keys(&present);
+        assert!(!jump_key_enabled(&keys, &present, 0));
+        assert!(jump_key_enabled(&keys, &present, 12));
+        assert_eq!(next_enabled_jump_key(&keys, &present, None, true), Some(12));
+        assert_eq!(
+            next_enabled_jump_key(&keys, &present, Some(12), true),
+            Some(18)
+        );
+        assert_eq!(
+            next_enabled_jump_key(&keys, &present, Some(18), true),
+            Some(22)
+        );
+        assert_eq!(
+            next_enabled_jump_key(&keys, &present, Some(22), true),
+            Some(12)
+        );
+        assert_eq!(
+            next_enabled_jump_key(&keys, &present, Some(12), false),
+            Some(22)
+        );
     }
 
     #[test]

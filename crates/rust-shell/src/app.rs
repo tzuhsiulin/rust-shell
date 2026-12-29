@@ -12,9 +12,9 @@ use crate::taskbar;
 use crate::theme::{apply_fluent_chrome, effect_settings, Theme};
 use crate::window_list::{activate_window, enumerate_task_windows, TaskWindow};
 use rust_shell_core::{
-    all_apps_rows, filter_start_indices, jump_keys, scale_px, sort_all_apps_indices,
-    sort_start_indices, split_start_browse, start_popup_height, start_scene, AllAppsRow,
-    EffectsLayer, StartFocus, StartView, TaskbarLayout, START_WIDTH,
+    all_apps_rows, filter_start_indices, jump_key_enabled, jump_keys, next_enabled_jump_key,
+    scale_px, sort_all_apps_indices, sort_start_indices, split_start_browse, start_popup_height,
+    start_scene, AllAppsRow, EffectsLayer, StartFocus, StartView, TaskbarLayout, START_WIDTH,
 };
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -813,24 +813,7 @@ fn start_click(x: i32, y: i32) {
         Some(HitTarget::JumpKey(index)) => {
             STATE.with(|state| {
                 let mut state = state.borrow_mut();
-                let names: Vec<&str> = state
-                    .start_items
-                    .iter()
-                    .map(|item| item.name.as_str())
-                    .collect();
-                let rows = all_apps_rows(&names, &state.start_visible);
-                let keys = jump_keys(&rust_shell_core::all_apps_groups(&rows));
-                if let Some(group) = keys.get(index).copied() {
-                    if rust_shell_core::all_apps_groups(&rows).contains(&group) {
-                        state.start_scroll = scroll_to_group(&rows, group);
-                        state.start_scroll_target = state.start_scroll;
-                        let start = state.start;
-                        if start != 0 {
-                            show_scrollbar(&mut state, HWND(start as *mut _));
-                        }
-                    }
-                }
-                close_jump(&mut state);
+                activate_jump_key(&mut state, index);
             });
         }
         Some(HitTarget::Power) => {
@@ -968,9 +951,48 @@ fn jump_allows_animation(state: &AppState) -> bool {
         .unwrap_or(false)
 }
 
+fn jump_present_groups(state: &AppState) -> (Vec<rust_shell_core::AllAppsGroup>, Vec<rust_shell_core::AllAppsGroup>) {
+    let names: Vec<&str> = state
+        .start_items
+        .iter()
+        .map(|item| item.name.as_str())
+        .collect();
+    let rows = all_apps_rows(&names, &state.start_visible);
+    let present = rust_shell_core::all_apps_groups(&rows);
+    let keys = jump_keys(&present);
+    (keys, present)
+}
+
+fn activate_jump_key(state: &mut AppState, index: usize) {
+    let names: Vec<&str> = state
+        .start_items
+        .iter()
+        .map(|item| item.name.as_str())
+        .collect();
+    let rows = all_apps_rows(&names, &state.start_visible);
+    let present = rust_shell_core::all_apps_groups(&rows);
+    let keys = jump_keys(&present);
+    if !jump_key_enabled(&keys, &present, index) {
+        return;
+    }
+    if let Some(group) = keys.get(index).copied() {
+        state.start_scroll = scroll_to_group(&rows, group);
+        state.start_scroll_target = state.start_scroll;
+        let start = state.start;
+        if start != 0 {
+            show_scrollbar(state, HWND(start as *mut _));
+        }
+    }
+    close_jump(state);
+}
+
 fn open_jump(state: &mut AppState) {
     state.jump_open = true;
     state.jump_closing = false;
+    let (keys, present) = jump_present_groups(state);
+    if let Some(index) = next_enabled_jump_key(&keys, &present, None, true) {
+        state.start_focus = StartFocus::JumpKey(index);
+    }
     if jump_allows_animation(state) {
         state.jump_anim_ms = 0;
         if let Some(effects) = state.effects.as_mut() {
@@ -1019,6 +1041,9 @@ fn close_jump(state: &mut AppState) {
         state.jump_open = false;
         state.jump_closing = false;
         state.jump_anim_ms = 150;
+        if matches!(state.start_focus, StartFocus::JumpKey(_)) {
+            state.start_focus = StartFocus::Back;
+        }
         if state.start != 0 {
             invalidate(HWND(state.start as *mut _));
         }
@@ -1034,6 +1059,9 @@ fn jump_anim_tick(hwnd: HWND) {
             if state.jump_closing {
                 state.jump_open = false;
                 state.jump_closing = false;
+                if matches!(state.start_focus, StartFocus::JumpKey(_)) {
+                    state.start_focus = StartFocus::Back;
+                }
             }
             unsafe {
                 let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(hwnd), 4);
@@ -1101,11 +1129,22 @@ fn move_start_focus(forward: bool) {
         let mut state = state.borrow_mut();
         let visible = state.start_visible.len();
         let power_open = state.power_open;
-        state.start_focus = if forward {
-            state.start_focus.next(visible, power_open)
+        if state.jump_open {
+            let (keys, present) = jump_present_groups(&state);
+            let current = match state.start_focus {
+                StartFocus::JumpKey(index) => Some(index),
+                _ => None,
+            };
+            if let Some(index) = next_enabled_jump_key(&keys, &present, current, forward) {
+                state.start_focus = StartFocus::JumpKey(index);
+            }
         } else {
-            state.start_focus.prev(visible, power_open)
-        };
+            state.start_focus = if forward {
+                state.start_focus.next(visible, power_open)
+            } else {
+                state.start_focus.prev(visible, power_open)
+            };
+        }
         if matches!(
             state.start_focus,
             StartFocus::LogOff
@@ -1176,6 +1215,11 @@ fn activate_start_focus() {
         StartFocus::Restart => start_click_target(HitTarget::Restart),
         StartFocus::ShutDown => start_click_target(HitTarget::ShutDown),
         StartFocus::LaunchExplorer => start_click_target(HitTarget::LaunchExplorer),
+        StartFocus::JumpKey(index) => {
+            STATE.with(|state| {
+                activate_jump_key(&mut state.borrow_mut(), index);
+            });
+        }
     }
 }
 

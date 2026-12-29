@@ -139,6 +139,7 @@ def render_panel(
     body = font(14)
     caption = font(12)
     jump = font(16)
+    jump_strong = font(16)
     searching = bool(query)
     search = [16, 16, 464, 56]
     draw.rounded_rectangle(search, radius=4, fill=muted, outline=accent if focus == "search" else muted, width=2)
@@ -193,9 +194,9 @@ def render_panel(
         grouped = group_all_apps(listed)
         content_top = y
         if jump_open:
-            latin = [chr(code) for code in range(ord("A"), ord("Z") + 1)]
+            latin = [chr(code) for code in range(ord("A"), ord("Z") + 1)] + ["#"]
             present = {header for header, _ in grouped}
-            zhuyin = list(ZHUYIN_JUMP) + ["#"]
+            zhuyin = list(ZHUYIN_JUMP)
             cols = 8
             key_h = 32
             inset = 8
@@ -213,14 +214,28 @@ def render_panel(
             image = Image.alpha_composite(image, shadow)
             draw = ImageDraw.Draw(image)
             draw.rounded_rectangle(panel, radius=8, fill=muted, outline=stroke)
+            def blend(base: tuple[int, int, int], over: tuple[int, int, int], alpha: int) -> tuple[int, int, int]:
+                return tuple((b * (255 - alpha) + o * alpha) // 255 for b, o in zip(base, over))
+            empty = blend(muted, fg, 97)
             def paint_keys(labels: list[str], origin_y: int) -> None:
                 for index, label in enumerate(labels):
                     col, row = index % cols, index // cols
                     left = 16 + inset + col * cell_w
                     top = origin_y + row * key_h
                     active = label in present
-                    color = fg if active else subtle
-                    draw.text((left + cell_w / 2, top + key_h / 2), label, fill=color, font=jump, anchor="mm")
+                    if active and focus == f"jump-{label}":
+                        draw.rounded_rectangle([left + 2, top + 2, left + cell_w - 2, top + key_h - 2], radius=4, fill=hover)
+                    color = fg if active else empty
+                    face = jump_strong if active else jump
+                    draw.text(
+                        (left + cell_w / 2, top + key_h / 2),
+                        label,
+                        fill=color,
+                        font=face,
+                        anchor="mm",
+                        stroke_width=1 if active else 0,
+                        stroke_fill=color,
+                    )
             paint_keys(latin, y + inset)
             divider_y = y + inset + latin_rows * key_h + 4
             draw.line([(24, divider_y), (456, divider_y)], fill=stroke, width=1)
@@ -392,8 +407,8 @@ def main() -> int:
         ("start-all-apps-dark.png", True, "", "back", False, False, "hidden"),
         ("start-all-apps-scroll.png", False, "", "back", False, False, "idle"),
         ("start-all-apps-scroll-hover.png", False, "", "back", False, False, "hover"),
-        ("start-all-apps-jump.png", False, "", "header-ㄇ", False, True, "hidden"),
-        ("start-all-apps-jump-dark.png", True, "", "header-ㄇ", False, True, "hidden"),
+        ("start-all-apps-jump.png", False, "", "jump-M", False, True, "hidden"),
+        ("start-all-apps-jump-dark.png", True, "", "jump-M", False, True, "hidden"),
     ]
     for name, dark, query, focus, power_open, jump_open, scrollbar in shots:
         render(

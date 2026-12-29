@@ -21,8 +21,9 @@ pub mod tray_notify;
 pub mod window_filter;
 
 pub use all_apps::{
-    all_apps_group, all_apps_groups, all_apps_rows, jump_keys, sort_all_apps_indices, AllAppsGroup,
-    AllAppsRow, JUMP_LATIN_COUNT, ZHUYIN_JUMP,
+    all_apps_group, all_apps_groups, all_apps_rows, jump_key_enabled, jump_keys,
+    next_enabled_jump_key, sort_all_apps_indices, AllAppsGroup, AllAppsRow, JUMP_EMPTY_ALPHA,
+    JUMP_LATIN_BLOCK, JUMP_LATIN_COUNT, ZHUYIN_JUMP,
 };
 pub use clock::{format_taskbar_date, format_taskbar_time};
 pub use crash::{CrashDecision, CrashPolicy, CrashTracker};

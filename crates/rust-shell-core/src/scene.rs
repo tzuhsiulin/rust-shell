@@ -594,10 +594,10 @@ pub fn start_scene(width: i32, height: i32, dpi: u32, view: StartView) -> StartS
     let jump_cols = 8;
     let jump_key_h = scale_px(32, dpi);
     let jump_inset = scale_px(8, dpi);
-    let latin_rows = (crate::all_apps::JUMP_LATIN_COUNT as i32 + jump_cols - 1) / jump_cols;
+    let latin_rows = (crate::all_apps::JUMP_LATIN_BLOCK as i32 + jump_cols - 1) / jump_cols;
     let zhuyin_count = jump_keys_list
         .len()
-        .saturating_sub(crate::all_apps::JUMP_LATIN_COUNT) as i32;
+        .saturating_sub(crate::all_apps::JUMP_LATIN_BLOCK) as i32;
     let zhuyin_rows = (zhuyin_count + jump_cols - 1) / jump_cols;
     let divider_h = scale_px(9, dpi);
     let jump_panel = Rect {
@@ -620,11 +620,11 @@ pub fn start_scene(width: i32, height: i32, dpi: u32, view: StartView) -> StartS
     if jump_open {
         let cell_w = ((jump_panel.width() - jump_inset * 2) / jump_cols).max(1);
         for index in 0..jump_keys_list.len() {
-            let latin = index < crate::all_apps::JUMP_LATIN_COUNT;
+            let latin = index < crate::all_apps::JUMP_LATIN_BLOCK;
             let local = if latin {
                 index as i32
             } else {
-                (index - crate::all_apps::JUMP_LATIN_COUNT) as i32
+                (index - crate::all_apps::JUMP_LATIN_BLOCK) as i32
             };
             let col = local % jump_cols;
             let row = local / jump_cols;
@@ -959,8 +959,11 @@ mod tests {
         let first = scene.jump_keys[0];
         let eighth = scene.jump_keys[7];
         assert_eq!(eighth.right - first.left, scene.jump_panel.width() - 16);
-        assert!(scene.jump_divider.top >= scene.jump_keys[25].bottom);
-        assert!(scene.jump_keys[26].top >= scene.jump_divider.bottom);
+        assert_eq!(scene.jump_keys[24].top, scene.jump_keys[26].top);
+        assert!(scene.jump_divider.top >= scene.jump_keys[26].bottom);
+        assert!(scene.jump_keys[27].top >= scene.jump_divider.bottom);
+        let last_zhuyin = scene.jump_keys[scene.jump_keys.len() - 1];
+        assert!(last_zhuyin.bottom <= scene.jump_panel.bottom);
     }
 
     fn rust_shell_jump_key_count() -> usize {
