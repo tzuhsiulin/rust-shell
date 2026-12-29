@@ -12,8 +12,8 @@ use crate::taskbar;
 use crate::theme::{apply_fluent_chrome, effect_settings, Theme};
 use crate::window_list::{activate_window, enumerate_task_windows, TaskWindow};
 use rust_shell_core::{
-    filter_start_indices, scale_px, split_start_browse, start_popup_height, start_scene,
-    EffectsLayer, StartFocus, TaskbarLayout, START_WIDTH,
+    filter_start_indices, scale_px, sort_start_indices, split_start_browse, start_popup_height,
+    start_scene, EffectsLayer, StartFocus, StartView, TaskbarLayout, START_WIDTH,
 };
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -58,6 +58,9 @@ struct AppState {
     start_hover: Option<HitTarget>,
     start_pressed: Option<HitTarget>,
     power_open: bool,
+    all_apps: bool,
+    start_scroll: i32,
+    start_scroll_target: i32,
     user_name: String,
     icons: IconCache,
     clock: String,
@@ -324,8 +327,8 @@ fn open_start() -> windows::core::Result<()> {
         let items = enumerate_start_menu();
         let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
         let visible = filter_start_indices(&names, "");
-        let (pinned, recommended, list) = split_start_browse(visible.len(), false);
-        let height = start_popup_height(dpi, pinned, recommended, list);
+        let (pinned, recommended, _) = split_start_browse(visible.len(), false);
+        let height = start_popup_height(dpi, pinned, recommended, 0, false);
         let mut rect = RECT::default();
         let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(taskbar, &mut rect);
         let hwnd = CreateWindowExW(
@@ -351,6 +354,9 @@ fn open_start() -> windows::core::Result<()> {
             state.start_query.clear();
             state.start_focus = StartFocus::Search;
             state.power_open = false;
+            state.all_apps = false;
+            state.start_scroll = 0;
+            state.start_scroll_target = 0;
             state.start_hover = None;
             state.start_pressed = None;
             if state.user_name.is_empty() {
@@ -385,10 +391,7 @@ fn create_search_edit(parent: HWND, dpi: u32) -> windows::core::Result<()> {
             rect.right - rect.left,
             rect.bottom - rect.top,
             dpi,
-            0,
-            0,
-            0,
-            false,
+            StartView::default(),
         );
         let edit = CreateWindowExW(
             Default::default(),
@@ -431,7 +434,7 @@ unsafe extern "system" fn edit_proc(
 ) -> LRESULT {
     if msg == WM_KEYDOWN {
         match wparam.0 as u32 {
-            0x1B | 0x0D | 0x26 | 0x28 => {
+            0x1B | 0x0D | 0x21 | 0x22 | 0x26 | 0x28 => {
                 start_key(wparam.0 as u32);
                 return LRESULT(0);
             }
@@ -453,7 +456,7 @@ fn resize_start_popup(state: &AppState) {
     let searching = !state.start_query.trim().is_empty();
     let (pinned, recommended, list) = split_start_browse(state.start_visible.len(), searching);
     let width = scale_px(START_WIDTH, dpi);
-    let height = start_popup_height(dpi, pinned, recommended, list);
+    let height = start_popup_height(dpi, pinned, recommended, list, state.all_apps || searching);
     unsafe {
         let mut rect = RECT::default();
         let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(taskbar, &mut rect);
@@ -476,6 +479,9 @@ fn refresh_start_visible(state: &mut AppState) {
         .map(|item| item.name.as_str())
         .collect();
     state.start_visible = filter_start_indices(&names, &state.start_query);
+    if state.all_apps || !state.start_query.trim().is_empty() {
+        sort_start_indices(&names, &mut state.start_visible);
+    }
     if let StartFocus::Item(index) = state.start_focus {
         if index >= state.start_visible.len() {
             state.start_focus = if state.start_visible.is_empty() {
@@ -564,6 +570,8 @@ unsafe extern "system" fn start_proc(
                         hover: state.start_hover.clone(),
                         pressed: state.start_pressed.clone(),
                         power_open: state.power_open,
+                        all_apps: state.all_apps,
+                        scroll: state.start_scroll,
                         user_name: &state.user_name,
                         icon_for: &icon_for,
                     };
@@ -619,6 +627,15 @@ unsafe extern "system" fn start_proc(
             start_click(x, y);
             LRESULT(0)
         }
+        0x020A => {
+            let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            start_wheel(hwnd, delta);
+            LRESULT(0)
+        }
+        0x0113 => {
+            start_scroll_tick(hwnd);
+            LRESULT(0)
+        }
         WM_START_ICONS => {
             STATE.with(|state| {
                 let mut state = state.borrow_mut();
@@ -655,6 +672,40 @@ fn start_click(x: i32, y: i32) {
             .map(|(_, target)| target.clone())
     });
     match action {
+        Some(HitTarget::AllApps) => {
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                state.all_apps = true;
+                state.start_scroll = 0;
+                state.start_scroll_target = 0;
+                state.start_focus = StartFocus::Item(0);
+                refresh_start_visible(&mut state);
+            });
+            STATE.with(|state| resize_start_popup(&state.borrow()));
+            STATE.with(|state| {
+                let start = state.borrow().start;
+                if start != 0 {
+                    invalidate(HWND(start as *mut _));
+                }
+            });
+        }
+        Some(HitTarget::Back) => {
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                state.all_apps = false;
+                state.start_scroll = 0;
+                state.start_scroll_target = 0;
+                state.start_focus = StartFocus::AllApps;
+                refresh_start_visible(&mut state);
+            });
+            STATE.with(|state| resize_start_popup(&state.borrow()));
+            STATE.with(|state| {
+                let start = state.borrow().start;
+                if start != 0 {
+                    invalidate(HWND(start as *mut _));
+                }
+            });
+        }
         Some(HitTarget::Power) => {
             STATE.with(|state| {
                 let mut state = state.borrow_mut();
@@ -716,13 +767,83 @@ fn start_key(vk: u32) {
     const VK_ESCAPE: u32 = 0x1B;
     const VK_UP: u32 = 0x26;
     const VK_DOWN: u32 = 0x28;
+    const VK_PRIOR: u32 = 0x21;
+    const VK_NEXT: u32 = 0x22;
     match vk {
-        VK_ESCAPE => close_start(),
+        VK_ESCAPE => {
+            let all_apps = STATE.with(|state| state.borrow().all_apps);
+            if all_apps {
+                start_click_target(HitTarget::Back);
+            } else {
+                close_start();
+            }
+        }
         VK_DOWN => move_start_focus(true),
         VK_UP => move_start_focus(false),
+        VK_NEXT => start_page(true),
+        VK_PRIOR => start_page(false),
         VK_RETURN => activate_start_focus(),
         _ => {}
     }
+}
+
+fn start_wheel(hwnd: HWND, delta: i32) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if !state.all_apps && state.start_query.trim().is_empty() {
+            return;
+        }
+        let step = if delta > 0 { -40 } else { 40 };
+        state.start_scroll_target = (state.start_scroll_target + step).max(0);
+        let reduced = state
+            .effects
+            .as_ref()
+            .map(|effects| effects.settings().reduced_motion)
+            .unwrap_or(false);
+        if reduced {
+            state.start_scroll = state.start_scroll_target;
+        } else {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(hwnd), 2, 16, None);
+            }
+        }
+        invalidate(hwnd);
+    });
+}
+
+fn start_scroll_tick(hwnd: HWND) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let delta = state.start_scroll_target - state.start_scroll;
+        if delta.abs() <= 2 {
+            state.start_scroll = state.start_scroll_target;
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(hwnd), 2);
+            }
+        } else {
+            state.start_scroll += delta / 3;
+        }
+        invalidate(hwnd);
+    });
+}
+
+fn start_page(forward: bool) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if !state.all_apps && state.start_query.trim().is_empty() {
+            return;
+        }
+        let step = 40 * 6;
+        state.start_scroll_target = if forward {
+            state.start_scroll_target + step
+        } else {
+            (state.start_scroll_target - step).max(0)
+        };
+        state.start_scroll = state.start_scroll_target;
+        if state.start != 0 {
+            invalidate(HWND(state.start as *mut _));
+        }
+    });
 }
 
 fn move_start_focus(forward: bool) {
@@ -743,6 +864,18 @@ fn move_start_focus(forward: bool) {
                 | StartFocus::LaunchExplorer
         ) {
             state.power_open = true;
+        }
+        if let StartFocus::Item(index) = state.start_focus {
+            if state.all_apps || !state.start_query.trim().is_empty() {
+                let row_top = index as i32 * 40;
+                if row_top < state.start_scroll {
+                    state.start_scroll_target = row_top;
+                    state.start_scroll = row_top;
+                } else if row_top > state.start_scroll + 40 * 8 {
+                    state.start_scroll_target = row_top - 40 * 7;
+                    state.start_scroll = state.start_scroll_target;
+                }
+            }
         }
         if state.start != 0 {
             invalidate(HWND(state.start as *mut _));
@@ -773,6 +906,8 @@ fn activate_start_focus() {
             }
         }
         StartFocus::User => {}
+        StartFocus::AllApps => start_click_target(HitTarget::AllApps),
+        StartFocus::Back => start_click_target(HitTarget::Back),
         StartFocus::Power => {
             STATE.with(|state| {
                 let mut state = state.borrow_mut();
@@ -799,6 +934,40 @@ fn launch_visible_item(index: usize) {
 
 fn start_click_target(target: HitTarget) {
     match target {
+        HitTarget::AllApps => {
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                state.all_apps = true;
+                state.start_scroll = 0;
+                state.start_scroll_target = 0;
+                state.start_focus = StartFocus::Item(0);
+                refresh_start_visible(&mut state);
+            });
+            STATE.with(|state| resize_start_popup(&state.borrow()));
+            STATE.with(|state| {
+                let start = state.borrow().start;
+                if start != 0 {
+                    invalidate(HWND(start as *mut _));
+                }
+            });
+        }
+        HitTarget::Back => {
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                state.all_apps = false;
+                state.start_scroll = 0;
+                state.start_scroll_target = 0;
+                state.start_focus = StartFocus::AllApps;
+                refresh_start_visible(&mut state);
+            });
+            STATE.with(|state| resize_start_popup(&state.borrow()));
+            STATE.with(|state| {
+                let start = state.borrow().start;
+                if start != 0 {
+                    invalidate(HWND(start as *mut _));
+                }
+            });
+        }
         HitTarget::LogOff => {
             close_start();
             unsafe {

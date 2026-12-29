@@ -115,7 +115,7 @@ def render(scene: dict, titles: list[str], hover: str | None, out: Path) -> None
     now = datetime.now(ZoneInfo("Asia/Taipei"))
     time_text = now.strftime("%H:%M")
     date_text = now.strftime("%Y/%m/%d")
-    right = clock["right"] - int(4 * scale)
+    right = clock["right"]
     mid = (clock["top"] + clock["bottom"]) / 2
     draw.text((right, mid - int(8 * scale)), time_text, fill=colorref(scene["foreground"]), font=body, anchor="rm")
     draw.text((right, mid + int(8 * scale)), date_text, fill=subtle, font=caption, anchor="rm")
@@ -134,6 +134,7 @@ def main() -> int:
         ("taskbar-light-hover.png", 1280, 96, False, "window-1"),
         ("taskbar-light-144.png", 1920, 144, False, None),
         ("taskbar-dark-start-hover.png", 1280, 96, True, "start"),
+        ("taskbar-dark-hover.png", 1280, 96, True, "window-1"),
     ]
     for name, width, dpi, dark, hover in shots:
         scene = dump_scene(width, dpi, len(titles), dark)

@@ -3,7 +3,7 @@ use crate::theme::{rgb, Theme};
 use crate::window_list::TaskWindow;
 use rust_shell_core::{
     active_pip, scale_px, split_start_browse, start_scene, taskbar_scene, Rect, StartFocus,
-    TaskbarLayout, START_TILE_ICON, TYPE_BODY, TYPE_CAPTION,
+    StartView, TaskbarLayout, START_GLYPH_STROKE, START_TILE_ICON, TYPE_BODY, TYPE_CAPTION,
 };
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
@@ -29,6 +29,8 @@ pub enum HitTarget {
     ShutDown,
     LaunchExplorer,
     Clock,
+    AllApps,
+    Back,
 }
 
 pub struct StartPaint<'a> {
@@ -41,6 +43,8 @@ pub struct StartPaint<'a> {
     pub hover: Option<HitTarget>,
     pub pressed: Option<HitTarget>,
     pub power_open: bool,
+    pub all_apps: bool,
+    pub scroll: i32,
     pub user_name: &'a str,
     pub icon_for: &'a dyn Fn(&std::path::Path) -> Option<isize>,
 }
@@ -175,14 +179,12 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
         let mut time = clock;
         time.top = stack_top;
         time.bottom = stack_top + scale_px(16, paint.layout.dpi);
-        time.right -= scale_px(4, paint.layout.dpi);
         draw_label_right(hdc, time, paint.clock);
         SelectObject(hdc, caption.into());
         SetTextColor(hdc, COLORREF(paint.theme.subtle));
         let mut date = clock;
         date.top = time.bottom;
         date.bottom = stack_top + stack;
-        date.right -= scale_px(4, paint.layout.dpi);
         draw_label_right(hdc, date, paint.date);
         SelectObject(hdc, font.into());
         SetTextColor(hdc, COLORREF(paint.theme.foreground));
@@ -208,16 +210,24 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
         SetBkMode(hdc, TRANSPARENT);
 
         let searching = !paint.query.trim().is_empty();
-        let (pinned_count, recommended_count, list_count) =
-            split_start_browse(paint.visible.len(), searching);
+        let all_apps = paint.all_apps && !searching;
+        let (pinned_count, recommended_count, list_count) = if all_apps {
+            (0, 0, paint.visible.len())
+        } else {
+            split_start_browse(paint.visible.len(), searching)
+        };
         let scene = start_scene(
             rect.right - rect.left,
             rect.bottom - rect.top,
             paint.dpi,
-            pinned_count,
-            recommended_count,
-            list_count,
-            paint.power_open,
+            StartView {
+                pinned_count,
+                recommended_count,
+                list_count,
+                power_open: paint.power_open,
+                all_apps,
+                scroll: paint.scroll,
+            },
         );
 
         let body = ui_font(
@@ -247,7 +257,23 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
         );
         hits.push((search, HitTarget::Search));
 
-        if !searching && !scene.pinned.is_empty() {
+        if all_apps {
+            SelectObject(hdc, caption.into());
+            SetTextColor(hdc, COLORREF(paint.theme.subtle));
+            draw_label(hdc, to_win(scene.back), "返回", false);
+            hits.push((to_win(scene.back), HitTarget::Back));
+            draw_label(hdc, to_win(scene.list_label), "所有應用程式", false);
+            SelectObject(hdc, body.into());
+            SetTextColor(hdc, COLORREF(paint.theme.foreground));
+            for (list_index, slot) in scene.items.iter().enumerate() {
+                if slot.bottom < scene.search.bottom || slot.top > scene.footer.top {
+                    continue;
+                }
+                paint_start_row(hdc, paint, &mut hits, *slot, list_index, paint.dpi);
+            }
+        }
+
+        if !searching && !all_apps && !scene.pinned.is_empty() {
             SelectObject(hdc, caption.into());
             SetTextColor(hdc, COLORREF(paint.theme.subtle));
             draw_label(hdc, to_win(scene.pinned_label), "已釘選", false);
@@ -279,7 +305,7 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
             }
         }
 
-        if !scene.recommended.is_empty() {
+        if !all_apps && !scene.recommended.is_empty() {
             SelectObject(hdc, caption.into());
             SetTextColor(hdc, COLORREF(paint.theme.subtle));
             draw_label(hdc, to_win(scene.recommended_label), "推薦", false);
@@ -287,11 +313,34 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
             SetTextColor(hdc, COLORREF(paint.theme.foreground));
             for (rec_index, slot) in scene.recommended.iter().enumerate() {
                 let visible_index = pinned_count + rec_index;
-                paint_start_row(hdc, paint, &mut hits, *slot, visible_index, paint.dpi);
+                paint_start_row_aligned(
+                    hdc,
+                    paint,
+                    &mut hits,
+                    *slot,
+                    visible_index,
+                    paint.dpi,
+                    true,
+                );
             }
         }
 
-        if !scene.items.is_empty() {
+        if !all_apps && scene.all_apps.height() > 0 {
+            let button = to_win(scene.all_apps);
+            fill_round(
+                hdc,
+                &button,
+                row_fill(paint, StartFocus::AllApps, &HitTarget::AllApps),
+                paint.dpi,
+            );
+            SetTextColor(hdc, COLORREF(paint.theme.foreground));
+            let mut label = button;
+            label.left += scale_px(12, paint.dpi);
+            draw_label(hdc, label, "所有應用程式", false);
+            hits.push((button, HitTarget::AllApps));
+        }
+
+        if !all_apps && !scene.items.is_empty() {
             SelectObject(hdc, caption.into());
             SetTextColor(hdc, COLORREF(paint.theme.subtle));
             draw_label(
@@ -405,6 +454,18 @@ fn paint_start_row(
     visible_index: usize,
     dpi: u32,
 ) {
+    paint_start_row_aligned(hdc, paint, hits, slot, visible_index, dpi, false);
+}
+
+fn paint_start_row_aligned(
+    hdc: HDC,
+    paint: &StartPaint<'_>,
+    hits: &mut Vec<(RECT, HitTarget)>,
+    slot: Rect,
+    visible_index: usize,
+    dpi: u32,
+    align_pinned: bool,
+) {
     let Some(item_index) = paint.visible.get(visible_index) else {
         return;
     };
@@ -419,9 +480,15 @@ fn paint_start_row(
         row_fill(paint, StartFocus::Item(visible_index), &target),
         dpi,
     );
-    paint_item_icon(hdc, paint, item, row, dpi, false);
+    paint_item_icon_ex(hdc, paint, item, row, dpi, false, align_pinned);
     let mut label = row;
-    label.left += scale_px(44, dpi);
+    label.left += if align_pinned {
+        (scale_px(96, dpi) - scale_px(START_TILE_ICON, dpi)) / 2
+            + scale_px(START_TILE_ICON, dpi)
+            + scale_px(8, dpi)
+    } else {
+        scale_px(44, dpi)
+    };
     unsafe {
         SetTextColor(hdc, COLORREF(paint.theme.foreground));
     }
@@ -447,9 +514,25 @@ fn paint_item_icon(
     dpi: u32,
     tile: bool,
 ) {
+    paint_item_icon_ex(hdc, paint, item, slot, dpi, tile, false);
+}
+
+fn paint_item_icon_ex(
+    hdc: HDC,
+    paint: &StartPaint<'_>,
+    item: &StartItem,
+    slot: RECT,
+    dpi: u32,
+    tile: bool,
+    align_pinned: bool,
+) {
     let size = scale_px(if tile { START_TILE_ICON } else { 24 }, dpi);
     let left = if tile {
         slot.left + (slot.right - slot.left - size) / 2
+    } else if align_pinned {
+        slot.left
+            + (scale_px(96, dpi) - scale_px(START_TILE_ICON, dpi)) / 2
+            + (scale_px(START_TILE_ICON, dpi) - size) / 2
     } else {
         slot.left + scale_px(12, dpi)
     };
@@ -548,7 +631,7 @@ fn to_win(rect: Rect) -> RECT {
 }
 
 fn draw_search_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
-    let stroke = scale_px(1, dpi).max(1);
+    let stroke = scale_px(START_GLYPH_STROKE, dpi).max(2);
     let cx = (rect.left + rect.right) / 2 - scale_px(1, dpi);
     let cy = (rect.top + rect.bottom) / 2 - scale_px(1, dpi);
     let radius = scale_px(6, dpi);
@@ -577,7 +660,7 @@ fn draw_search_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
 }
 
 fn draw_power_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
-    let stroke = scale_px(1, dpi).max(1);
+    let stroke = scale_px(START_GLYPH_STROKE, dpi).max(2);
     let cx = (rect.left + rect.right) / 2;
     let cy = (rect.top + rect.bottom) / 2 + scale_px(1, dpi);
     let radius = scale_px(7, dpi);

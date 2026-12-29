@@ -28,6 +28,12 @@ APPS = [
     "Sticky Notes",
     "WordPad",
     "步驟錄製",
+    "小畫家",
+    "字元對應表",
+    "遠端桌面",
+    "工作排程器",
+    "磁碟清理",
+    "資源監視器",
 ]
 
 
@@ -41,16 +47,16 @@ def draw_search_glyph(draw: ImageDraw.ImageDraw, box: list[int], color: tuple[in
     left, top, right, bottom = box
     cx = (left + right) // 2 - 1
     cy = (top + bottom) // 2 - 1
-    draw.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], outline=color, width=1)
-    draw.line([(cx + 5, cy + 5), (cx + 10, cy + 10)], fill=color, width=1)
+    draw.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], outline=color, width=2)
+    draw.line([(cx + 5, cy + 5), (cx + 10, cy + 10)], fill=color, width=2)
 
 
 def draw_power_glyph(draw: ImageDraw.ImageDraw, box: list[int], color: tuple[int, int, int]) -> None:
     left, top, right, bottom = box
     cx = (left + right) // 2
     cy = (top + bottom) // 2 + 1
-    draw.arc([cx - 7, cy - 7, cx + 7, cy + 7], start=40, end=320, fill=color, width=1)
-    draw.line([(cx, cy - 9), (cx, cy - 1)], fill=color, width=1)
+    draw.arc([cx - 7, cy - 7, cx + 7, cy + 7], start=40, end=320, fill=color, width=2)
+    draw.line([(cx, cy - 9), (cx, cy - 1)], fill=color, width=2)
 
 
 def panel_metrics(query: str) -> tuple[int, list[str], list[str], list[str]]:
@@ -71,16 +77,22 @@ def panel_metrics(query: str) -> tuple[int, list[str], list[str], list[str]]:
     if recommended:
         rec_rows = (len(recommended) + 1) // 2
         y += 20 + 4 + rec_rows * 40 + 12
-    if listed:
-        cols = 1 if searching else 2
-        rows = (len(listed) + cols - 1) // cols
-        y += 20 + 4 + rows * 40
+    if searching and listed:
+        y += 20 + 4 + len(listed) * 40
+    elif pinned or recommended:
+        y += 40
     height = min(640, max(192, y + 16 + 56))
     return height, pinned, recommended, listed
 
 
-def render_panel(dark: bool, query: str, focus: str, power_open: bool) -> Image.Image:
+def render_panel(dark: bool, query: str, focus: str, power_open: bool, all_apps: bool = False) -> Image.Image:
+    if all_apps:
+        query = ""
     width, height, pinned, recommended, listed = (480, *panel_metrics(query))
+    if all_apps:
+        height = 640
+        listed = sorted(APPS, key=str.lower)
+        pinned, recommended = [], []
     bg = (36, 36, 40) if dark else (236, 238, 241)
     fg = (243, 243, 243) if dark else (26, 26, 26)
     muted = (52, 52, 58) if dark else (226, 228, 232)
@@ -118,46 +130,51 @@ def render_panel(dark: bool, query: str, focus: str, power_open: bool) -> Image.
     if recommended:
         draw.text((16, y), "推薦", fill=subtle, font=caption)
         y += 24
-        rec_w = (448 - 8) // 2
+        rec_w = 112 * 2 - 16
         for index, name in enumerate(recommended):
             col, row_i = index % 2, index // 2
-            left = 16 + col * (rec_w + 8)
+            left = 16 + (col * 2) * 112 + 8
             top = y + row_i * 40
             selected = focus == f"item-{visible}"
             row = [left, top, left + rec_w, top + 40]
             if selected:
                 draw.rounded_rectangle(row, radius=4, fill=hover)
-            draw.rounded_rectangle([left + 12, top + 8, left + 36, top + 32], radius=4, fill=muted)
-            draw.text((left + 24, top + 20), name[0], fill=fg, font=caption, anchor="mm")
-            draw.text((left + 48, top + 20), name, fill=fg, font=body, anchor="lm")
+            icon_left = left + 36
+            draw.rounded_rectangle([icon_left, top + 8, icon_left + 24, top + 32], radius=4, fill=muted)
+            draw.text((icon_left + 12, top + 20), name[0], fill=fg, font=caption, anchor="mm")
+            draw.text((left + 68, top + 20), name, fill=fg, font=body, anchor="lm")
             visible += 1
         y += ((len(recommended) + 1) // 2) * 40 + 12
-    cols = 1 if searching else 2
-    list_w = 448 if cols == 1 else (448 - 8) // 2
-    shown = []
-    if listed:
-        probe = y + 24
-        shown = [
-            name
-            for i, name in enumerate(listed)
-            if probe + ((i // cols) + 1) * 40 <= height - 56 - 8
-        ]
-    if shown:
-        draw.text((16, y), "搜尋結果" if searching else "所有應用程式", fill=subtle, font=caption)
+    if all_apps:
+        draw.text((16, y), "返回", fill=subtle, font=caption)
+        draw.text((72, y), "所有應用程式", fill=subtle, font=caption)
         y += 24
-        for index, name in enumerate(shown):
-            col, row_i = index % cols, index // cols
-            left = 16 + col * (list_w + 8)
-            top = y + row_i * 40
+        for name in listed:
+            if y + 40 > height - 56 - 8:
+                break
+            row = [16, y, 464, y + 40]
+            draw.rounded_rectangle([28, y + 8, 52, y + 32], radius=4, fill=muted)
+            draw.text((40, y + 20), name[0], fill=fg, font=caption, anchor="mm")
+            draw.text((64, y + 20), name, fill=fg, font=body, anchor="lm")
+            y += 40
+    elif searching and listed:
+        draw.text((16, y), "搜尋結果", fill=subtle, font=caption)
+        y += 24
+        for name in listed:
+            if y + 40 > height - 56 - 8:
+                break
             selected = focus == f"item-{visible}"
-            row = [left, top, left + list_w, top + 40]
+            row = [16, y, 464, y + 40]
             if selected:
                 draw.rounded_rectangle(row, radius=4, fill=hover)
-            draw.rounded_rectangle([left + 12, top + 8, left + 36, top + 32], radius=4, fill=muted)
-            draw.text((left + 24, top + 20), name[0], fill=fg, font=caption, anchor="mm")
-            draw.text((left + 48, top + 20), name, fill=fg, font=body, anchor="lm")
+            draw.rounded_rectangle([28, y + 8, 52, y + 32], radius=4, fill=muted)
+            draw.text((40, y + 20), name[0], fill=fg, font=caption, anchor="mm")
+            draw.text((64, y + 20), name, fill=fg, font=body, anchor="lm")
+            y += 40
             visible += 1
-        y += ((len(shown) + cols - 1) // cols) * 40
+    elif pinned or recommended:
+        draw.rounded_rectangle([16, y, 464, y + 40], radius=4, fill=hover if focus == "all-apps" else bg)
+        draw.text((28, y + 20), "所有應用程式", fill=fg, font=body, anchor="lm")
     footer_top = height - 56
     draw.rectangle([0, footer_top, width, height], fill=muted)
     hit_top = footer_top + 8
@@ -240,8 +257,8 @@ def win11_reference(dark: bool) -> Image.Image:
     return image
 
 
-def render(path: Path, dark: bool, query: str, focus: str, power_open: bool) -> None:
-    compose_preview(render_panel(dark, query, focus, power_open), dark).save(path)
+def render(path: Path, dark: bool, query: str, focus: str, power_open: bool, all_apps: bool = False) -> None:
+    compose_preview(render_panel(dark, query, focus, power_open, all_apps), dark).save(path)
 
 
 def render_compare(path: Path, dark: bool) -> None:
@@ -272,9 +289,11 @@ def main() -> int:
         ("start-dark.png", True, "", "search", False),
         ("start-search.png", False, "設", "item-0", False),
         ("start-power-menu.png", True, "", "shutdown", True),
+        ("start-all-apps.png", False, "", "search", False),
+        ("start-all-apps-dark.png", True, "", "search", False),
     ]
     for name, dark, query, focus, power_open in shots:
-        render(out / name, dark, query, focus, power_open)
+        render(out / name, dark, query, focus, power_open, all_apps=name.startswith("start-all-apps"))
         print(out / name)
     render_compare(out / "start-vs-win11-light.png", False)
     render_compare(out / "start-vs-win11-dark.png", True)

@@ -41,7 +41,9 @@ pub const TASKBAR_START_WIDTH: i32 = 72;
 pub const TASKBAR_WINDOW_MIN: i32 = 72;
 pub const TASKBAR_WINDOW_MAX: i32 = 168;
 pub const TASKBAR_CLOCK_WIDTH: i32 = 96;
+pub const TASKBAR_CLOCK_PAD: i32 = 12;
 pub const TASKBAR_ICON: i32 = 20;
+pub const START_GLYPH_STROKE: i32 = 2;
 pub const ACTIVE_PIP_WIDTH: i32 = 16;
 pub const ACTIVE_PIP_HEIGHT: i32 = 3;
 
@@ -118,6 +120,7 @@ mod tests {
             TASKBAR_WINDOW_MIN,
             TASKBAR_WINDOW_MAX,
             TASKBAR_CLOCK_WIDTH,
+            TASKBAR_CLOCK_PAD,
             TASKBAR_ICON,
             START_WIDTH,
             START_HEIGHT,

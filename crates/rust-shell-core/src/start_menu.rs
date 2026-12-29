@@ -67,6 +67,17 @@ pub fn filter_start_indices(names: &[impl AsRef<str>], query: &str) -> Vec<usize
         .collect()
 }
 
+/// Case-insensitive A-Z order for the All apps page.
+pub fn sort_start_indices(names: &[impl AsRef<str>], indices: &mut [usize]) {
+    indices.sort_by(|left, right| {
+        names[*left]
+            .as_ref()
+            .to_lowercase()
+            .cmp(&names[*right].as_ref().to_lowercase())
+            .then(left.cmp(right))
+    });
+}
+
 /// Split a browse list into pinned tiles, a recommended band, and the rest.
 pub fn split_start_browse(visible: usize, searching: bool) -> (usize, usize, usize) {
     if searching {
@@ -85,6 +96,8 @@ pub enum StartFocus {
     #[default]
     Search,
     Item(usize),
+    AllApps,
+    Back,
     User,
     Power,
     LogOff,
@@ -97,9 +110,11 @@ impl StartFocus {
     pub fn next(self, visible_items: usize, power_open: bool) -> Self {
         match self {
             Self::Search if visible_items > 0 => Self::Item(0),
-            Self::Search => Self::User,
+            Self::Search => Self::AllApps,
             Self::Item(index) if index + 1 < visible_items => Self::Item(index + 1),
-            Self::Item(_) => Self::User,
+            Self::Item(_) => Self::AllApps,
+            Self::AllApps => Self::User,
+            Self::Back => Self::Item(0),
             Self::User => Self::Power,
             Self::Power if power_open => Self::LogOff,
             Self::Power => Self::Search,
@@ -116,8 +131,15 @@ impl StartFocus {
             Self::Search => Self::Power,
             Self::Item(0) => Self::Search,
             Self::Item(index) => Self::Item(index - 1),
-            Self::User if visible_items > 0 => Self::Item(visible_items - 1),
-            Self::User => Self::Search,
+            Self::AllApps => {
+                if visible_items > 0 {
+                    Self::Item(visible_items - 1)
+                } else {
+                    Self::Search
+                }
+            }
+            Self::Back => Self::Search,
+            Self::User => Self::AllApps,
             Self::Power => Self::User,
             Self::LogOff => Self::Power,
             Self::Restart => Self::LogOff,
@@ -171,13 +193,23 @@ mod tests {
     #[test]
     fn keyboard_focus_walks_search_list_and_power_actions() {
         assert_eq!(StartFocus::Search.next(2, false), StartFocus::Item(0));
-        assert_eq!(StartFocus::Item(1).next(2, false), StartFocus::User);
+        assert_eq!(StartFocus::Item(1).next(2, false), StartFocus::AllApps);
+        assert_eq!(StartFocus::AllApps.next(2, false), StartFocus::User);
         assert_eq!(StartFocus::User.next(2, false), StartFocus::Power);
         assert_eq!(StartFocus::Power.next(2, false), StartFocus::Search);
         assert_eq!(StartFocus::Power.next(2, true), StartFocus::LogOff);
         assert_eq!(StartFocus::LaunchExplorer.next(2, true), StartFocus::Search);
         assert_eq!(StartFocus::Search.prev(2, false), StartFocus::Power);
         assert_eq!(StartFocus::Item(0).prev(2, false), StartFocus::Search);
+        assert_eq!(StartFocus::User.prev(2, false), StartFocus::AllApps);
+    }
+
+    #[test]
+    fn all_apps_sort_is_case_insensitive() {
+        let names = ["WordPad", "記事本", "calculator"];
+        let mut indices = vec![0, 1, 2];
+        sort_start_indices(&names, &mut indices);
+        assert_eq!(indices, vec![2, 0, 1]);
     }
 
     #[test]

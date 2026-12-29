@@ -2,8 +2,8 @@
 
 use crate::layout::{scale_px, TaskbarLayout};
 use crate::tokens::{
-    ACTIVE_PIP_HEIGHT, ACTIVE_PIP_WIDTH, TASKBAR_CLOCK_WIDTH, TASKBAR_ICON, TASKBAR_START_WIDTH,
-    TASKBAR_WINDOW_MAX, TASKBAR_WINDOW_MIN,
+    ACTIVE_PIP_HEIGHT, ACTIVE_PIP_WIDTH, TASKBAR_CLOCK_PAD, TASKBAR_CLOCK_WIDTH, TASKBAR_ICON,
+    TASKBAR_START_WIDTH, TASKBAR_WINDOW_MAX, TASKBAR_WINDOW_MIN,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,10 +50,11 @@ pub fn taskbar_scene(width: i32, height: i32, dpi: u32, titles: &[&str]) -> Task
         right: layout.padding + scale_px(TASKBAR_START_WIDTH, dpi),
         bottom: y + layout.button,
     };
+    let clock_pad = scale_px(TASKBAR_CLOCK_PAD, dpi);
     let clock = Rect {
-        left: width - layout.padding - scale_px(TASKBAR_CLOCK_WIDTH, dpi),
+        left: width - clock_pad - scale_px(TASKBAR_CLOCK_WIDTH, dpi),
         top: y,
-        right: width - layout.padding,
+        right: width - clock_pad,
         bottom: y + layout.button,
     };
     let mut windows = Vec::new();
@@ -90,6 +91,8 @@ pub struct StartScene {
     pub recommended: Vec<Rect>,
     pub list_label: Rect,
     pub items: Vec<Rect>,
+    pub all_apps: Rect,
+    pub back: Rect,
     pub footer: Rect,
     pub user: Rect,
     pub power: Rect,
@@ -105,22 +108,35 @@ pub fn start_popup_height(
     pinned_count: usize,
     recommended_count: usize,
     list_count: usize,
+    all_apps: bool,
 ) -> i32 {
+    if all_apps {
+        return scale_px(crate::tokens::START_HEIGHT, dpi);
+    }
     let scene = start_scene(
         scale_px(crate::tokens::START_WIDTH, dpi),
         scale_px(crate::tokens::START_HEIGHT, dpi),
         dpi,
-        pinned_count,
-        recommended_count,
-        list_count,
-        false,
+        StartView {
+            pinned_count,
+            recommended_count,
+            list_count,
+            ..StartView::default()
+        },
     );
     let content_bottom = scene
         .items
         .last()
-        .or(scene.recommended.last())
-        .or(scene.pinned.last())
         .map(|rect| rect.bottom)
+        .or_else(|| {
+            if scene.all_apps.height() > 0 {
+                Some(scene.all_apps.bottom)
+            } else {
+                None
+            }
+        })
+        .or(scene.recommended.last().map(|rect| rect.bottom))
+        .or(scene.pinned.last().map(|rect| rect.bottom))
         .unwrap_or(scene.search.bottom);
     let needed = content_bottom + scale_px(16, dpi) + scale_px(crate::tokens::START_FOOTER, dpi);
     needed
@@ -128,15 +144,25 @@ pub fn start_popup_height(
         .max(scale_px(192, dpi))
 }
 
-pub fn start_scene(
-    width: i32,
-    height: i32,
-    dpi: u32,
-    pinned_count: usize,
-    recommended_count: usize,
-    list_count: usize,
-    power_open: bool,
-) -> StartScene {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StartView {
+    pub pinned_count: usize,
+    pub recommended_count: usize,
+    pub list_count: usize,
+    pub power_open: bool,
+    pub all_apps: bool,
+    pub scroll: i32,
+}
+
+pub fn start_scene(width: i32, height: i32, dpi: u32, view: StartView) -> StartScene {
+    let StartView {
+        pinned_count,
+        recommended_count,
+        list_count,
+        power_open,
+        all_apps,
+        scroll,
+    } = view;
     use crate::tokens::{
         START_FOOTER, START_FOOTER_HIT, START_LIST_ROW, START_PINNED_COLS, START_TILE,
         START_TILE_HEIGHT, TYPE_CAPTION,
@@ -235,6 +261,9 @@ pub fn start_scene(
     } else if pinned_count == 0 {
         y = search.bottom + scale_px(12, dpi);
     }
+    if all_apps {
+        y = search.bottom + scale_px(12, dpi);
+    }
     let recommended_label = Rect {
         left: pad,
         top: y,
@@ -246,61 +275,75 @@ pub fn start_scene(
     }
     let row_h = scale_px(START_LIST_ROW, dpi);
     let rec_cols = 2;
-    let rec_w = (width - pad * 2 - gap) / rec_cols;
+    let rec_w = cell_w * 2 - (cell_w - tile_w);
     let mut recommended = Vec::new();
-    for index in 0..recommended_count {
-        let col = (index as i32) % rec_cols;
-        let row = (index as i32) / rec_cols;
-        let top = y + row * row_h;
-        if top + row_h > footer.top - gap {
-            break;
+    if !all_apps {
+        for index in 0..recommended_count {
+            let col = (index as i32) % rec_cols;
+            let row = (index as i32) / rec_cols;
+            let top = y + row * row_h;
+            if top + row_h > footer.top - gap {
+                break;
+            }
+            let left = pad + (col * 2) * cell_w + (cell_w - tile_w) / 2;
+            recommended.push(Rect {
+                left,
+                top,
+                right: left + rec_w,
+                bottom: top + row_h,
+            });
         }
-        let left = pad + col * (rec_w + gap);
-        recommended.push(Rect {
-            left,
-            top,
-            right: left + rec_w,
-            bottom: top + row_h,
-        });
+        if !recommended.is_empty() {
+            let rows = ((recommended.len() as i32) + rec_cols - 1) / rec_cols;
+            y += rows * row_h + scale_px(12, dpi);
+        }
+    } else {
+        y = search.bottom + scale_px(12, dpi);
     }
-    if !recommended.is_empty() {
-        let rows = ((recommended.len() as i32) + rec_cols - 1) / rec_cols;
-        y += rows * row_h + scale_px(12, dpi);
-    }
-    let list_label = Rect {
+    let back = Rect {
         left: pad,
+        top: y,
+        right: pad + scale_px(72, dpi),
+        bottom: y + scale_px(TYPE_CAPTION + 8, dpi),
+    };
+    let list_label = Rect {
+        left: if all_apps {
+            back.right + scale_px(8, dpi)
+        } else {
+            pad
+        },
         top: y,
         right: width - pad,
         bottom: y + scale_px(TYPE_CAPTION + 8, dpi),
     };
-    if list_count > 0 {
+    let all_apps_button = Rect {
+        left: pad,
+        top: y,
+        right: width - pad,
+        bottom: y + row_h,
+    };
+    let show_all_apps_button = !all_apps && pinned_count + recommended_count > 0;
+    if show_all_apps_button {
+        y = all_apps_button.bottom + scale_px(4, dpi);
+    } else if list_count > 0 || all_apps {
         y = list_label.bottom + scale_px(4, dpi);
     }
-    let list_cols = if pinned_count == 0 && recommended_count == 0 {
-        1
-    } else {
-        2
-    };
-    let list_w = if list_cols == 1 {
-        width - pad * 2
-    } else {
-        (width - pad * 2 - gap) / 2
-    };
+    let list_cols = 1;
+    let list_w = width - pad * 2;
     let mut items = Vec::new();
-    for index in 0..list_count {
-        let col = (index as i32) % list_cols;
-        let row = (index as i32) / list_cols;
-        let top = y + row * row_h;
-        if top + row_h > footer.top - gap {
-            break;
+    if all_apps || pinned_count == 0 {
+        for index in 0..list_count {
+            let col = (index as i32) % list_cols;
+            let row = (index as i32) / list_cols;
+            let top = y + row * row_h - scroll;
+            let left = pad + col * (list_w + gap);
+            items.push(Rect {
+                left,
+                top,
+                right: left + list_w,
+                bottom: top + row_h,
+            });
         }
-        let left = pad + col * (list_w + gap);
-        items.push(Rect {
-            left,
-            top,
-            right: left + list_w,
-            bottom: top + row_h,
-        });
     }
     StartScene {
         search,
@@ -311,6 +354,26 @@ pub fn start_scene(
         recommended,
         list_label,
         items,
+        all_apps: if show_all_apps_button {
+            all_apps_button
+        } else {
+            Rect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            }
+        },
+        back: if all_apps {
+            back
+        } else {
+            Rect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            }
+        },
         footer,
         user,
         power,
@@ -345,6 +408,7 @@ mod tests {
         let scene = taskbar_scene(1920, 48, 96, &["記事本", "設定"]);
         assert_eq!(scene.start.left, 12);
         assert_eq!(scene.clock.right, 1920 - 12);
+        assert_eq!(1920 - scene.clock.right, 12);
         assert_eq!(scene.windows.len(), 2);
         assert!(scene.windows[0].left >= scene.start.right + 8);
         assert!(scene.windows[1].right + 8 <= scene.clock.left);
@@ -385,24 +449,46 @@ mod tests {
 
     #[test]
     fn start_search_sits_above_the_list_and_power_row() {
-        let scene = start_scene(480, 640, 96, 8, 4, 2, false);
+        let scene = start_scene(
+            480,
+            640,
+            96,
+            StartView {
+                pinned_count: 8,
+                recommended_count: 4,
+                list_count: 2,
+                ..StartView::default()
+            },
+        );
         assert_eq!(scene.search.top, 16);
         assert_eq!(scene.pinned.len(), 8);
         assert_eq!(scene.recommended.len(), 4);
         assert_eq!(scene.recommended[0].top, scene.recommended[1].top);
+        assert_eq!(scene.recommended[0].left, scene.pinned[0].left);
+        assert_eq!(scene.recommended[1].left, scene.pinned[2].left);
         assert!(scene.recommended[1].left > scene.recommended[0].right);
-        assert_eq!(scene.items.len(), 2);
-        assert_eq!(scene.items[0].top, scene.items[1].top);
-        assert!(scene.items[1].left > scene.items[0].right);
+        assert!(scene.items.is_empty());
+        assert!(scene.all_apps.height() > 0);
         assert_eq!(scene.pinned[0].height(), 80);
         assert!(scene.pinned[0].top >= scene.search.bottom + 16);
         assert!(scene.recommended[0].top > scene.pinned.last().unwrap().bottom);
-        assert!(scene.items[0].top > scene.recommended.last().unwrap().bottom);
-        assert!(scene.footer.top > scene.items.last().unwrap().bottom);
+        assert!(scene.all_apps.top > scene.recommended.last().unwrap().bottom);
+        assert!(scene.footer.top > scene.all_apps.bottom);
         assert_eq!(scene.power.height(), 40);
         assert_eq!(scene.user.height(), 40);
         assert_eq!(scene.power_menu.height(), 0);
-        let open = start_scene(480, 640, 96, 8, 4, 2, true);
+        let open = start_scene(
+            480,
+            640,
+            96,
+            StartView {
+                pinned_count: 8,
+                recommended_count: 4,
+                list_count: 2,
+                power_open: true,
+                ..StartView::default()
+            },
+        );
         assert!(open.power_menu.height() > 0);
         assert!(open.log_off.top >= open.power_menu.top);
         assert!(open.explorer.bottom <= open.power_menu.bottom);
@@ -410,7 +496,15 @@ mod tests {
 
     #[test]
     fn search_results_skip_the_pinned_grid() {
-        let scene = start_scene(480, 640, 96, 0, 0, 5, false);
+        let scene = start_scene(
+            480,
+            640,
+            96,
+            StartView {
+                list_count: 5,
+                ..StartView::default()
+            },
+        );
         assert!(scene.pinned.is_empty());
         assert!(scene.recommended.is_empty());
         assert_eq!(scene.items.len(), 5);
@@ -418,15 +512,57 @@ mod tests {
     }
 
     #[test]
+    fn all_apps_page_scrolls_the_full_list() {
+        let scene = start_scene(
+            480,
+            640,
+            96,
+            StartView {
+                list_count: 20,
+                all_apps: true,
+                scroll: 40,
+                ..StartView::default()
+            },
+        );
+        assert!(scene.pinned.is_empty());
+        assert!(scene.back.height() > 0);
+        assert_eq!(scene.items.len(), 20);
+        assert_eq!(scene.items[0].height(), 40);
+        let unscrolled = start_scene(
+            480,
+            640,
+            96,
+            StartView {
+                list_count: 20,
+                all_apps: true,
+                ..StartView::default()
+            },
+        );
+        assert_eq!(unscrolled.items[0].top - scene.items[0].top, 40);
+        assert!(scene
+            .items
+            .iter()
+            .any(|item| item.bottom > scene.footer.top));
+    }
+
+    #[test]
     fn short_browse_lists_shrink_the_panel() {
-        let tall = start_popup_height(96, 12, 4, 8);
-        let short = start_popup_height(96, 8, 0, 0);
+        let tall = start_popup_height(96, 12, 4, 8, false);
+        let short = start_popup_height(96, 8, 0, 0, false);
         assert!(tall <= 640);
         assert!(tall > short);
         assert!(short < 640);
         assert!(short >= 192);
-        let scene = start_scene(480, short, 96, 8, 0, 0, false);
-        let gap = scene.footer.top - scene.pinned.last().unwrap().bottom;
+        let scene = start_scene(
+            480,
+            short,
+            96,
+            StartView {
+                pinned_count: 8,
+                ..StartView::default()
+            },
+        );
+        let gap = scene.footer.top - scene.all_apps.bottom;
         assert!(gap <= 24);
     }
 }
