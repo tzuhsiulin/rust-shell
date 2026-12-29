@@ -50,8 +50,10 @@ pub struct TaskbarPaint<'a> {
     pub theme: Theme,
     pub windows: &'a [TaskWindow],
     pub clock: &'a str,
+    pub date: &'a str,
     pub hover: Option<HitTarget>,
     pub pressed: Option<HitTarget>,
+    pub icon_for: &'a dyn Fn(&std::path::Path) -> Option<isize>,
 }
 
 pub fn paint_desktop(hwnd: HWND, theme: Theme) {
@@ -74,9 +76,22 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
         let mut rect = RECT::default();
         let _ = GetClientRect(hwnd, &mut rect);
         fill(hdc, &rect, paint.theme.background);
+        let hairline = RECT {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.top + 1,
+        };
+        fill(hdc, &hairline, paint.theme.subtle);
         let font = ui_font(
             paint.layout.dpi,
             TYPE_BODY,
+            FW_NORMAL.0 as i32,
+            "Segoe UI Variable Text",
+        );
+        let caption = ui_font(
+            paint.layout.dpi,
+            TYPE_CAPTION,
             FW_NORMAL.0 as i32,
             "Segoe UI Variable Text",
         );
@@ -96,30 +111,35 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
         } else if paint.hover == Some(HitTarget::Start) {
             paint.theme.hover
         } else {
-            paint.theme.muted
+            paint.theme.background
         };
-        fill_round(hdc, &start, start_fill, paint.layout.dpi);
-        draw_label(hdc, start, "開始", true);
+        if start_fill != paint.theme.background {
+            fill_round(hdc, &start, start_fill, paint.layout.dpi);
+        }
+        paint_start_mark(hdc, start, paint.theme.accent, paint.layout.dpi);
         hits.push((start, HitTarget::Start));
 
         for (window, slot) in paint.windows.iter().zip(scene.windows.iter()) {
             let button = to_win(*slot);
             let hovered = paint.hover == Some(HitTarget::Window(window.hwnd));
             let pressed = paint.pressed == Some(HitTarget::Window(window.hwnd));
-            fill_round(
-                hdc,
-                &button,
-                if pressed {
-                    paint.theme.pressed
-                } else if hovered {
-                    paint.theme.hover
-                } else {
-                    paint.theme.muted
-                },
-                paint.layout.dpi,
-            );
+            if pressed || hovered || window.active {
+                fill_round(
+                    hdc,
+                    &button,
+                    if pressed {
+                        paint.theme.pressed
+                    } else if hovered {
+                        paint.theme.hover
+                    } else {
+                        paint.theme.muted
+                    },
+                    paint.layout.dpi,
+                );
+            }
+            paint_task_icon(hdc, paint, window, button);
             let mut label = button;
-            label.left += scale_px(8, paint.layout.dpi);
+            label.left += scale_px(32, paint.layout.dpi);
             label.right -= scale_px(8, paint.layout.dpi);
             draw_label(hdc, label, &window.title, false);
             if window.active {
@@ -133,11 +153,33 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
         }
 
         let clock = to_win(scene.clock);
-        draw_label(hdc, clock, paint.clock, true);
+        if paint.hover == Some(HitTarget::Clock) || paint.pressed == Some(HitTarget::Clock) {
+            fill_round(
+                hdc,
+                &clock,
+                if paint.pressed == Some(HitTarget::Clock) {
+                    paint.theme.pressed
+                } else {
+                    paint.theme.hover
+                },
+                paint.layout.dpi,
+            );
+        }
+        let mut time = clock;
+        time.bottom = clock.top + (clock.bottom - clock.top) / 2 + scale_px(2, paint.layout.dpi);
+        draw_label(hdc, time, paint.clock, true);
+        SelectObject(hdc, caption.into());
+        SetTextColor(hdc, COLORREF(paint.theme.subtle));
+        let mut date = clock;
+        date.top = time.bottom - scale_px(2, paint.layout.dpi);
+        draw_label(hdc, date, paint.date, true);
+        SelectObject(hdc, font.into());
+        SetTextColor(hdc, COLORREF(paint.theme.foreground));
         hits.push((clock, HitTarget::Clock));
 
         SelectObject(hdc, old);
         let _ = DeleteObject(font.into());
+        let _ = DeleteObject(caption.into());
         let _ = EndPaint(hwnd, &ps);
     }
     hits
@@ -395,6 +437,56 @@ fn paint_item_icon(
     unsafe {
         SetTextColor(hdc, COLORREF(paint.theme.foreground));
     }
+    draw_label(hdc, badge, &initial, true);
+}
+
+fn paint_start_mark(hdc: HDC, start: RECT, color: u32, dpi: u32) {
+    let size = scale_px(6, dpi);
+    let gap = scale_px(2, dpi);
+    let block = size * 2 + gap;
+    let left = start.left + (start.right - start.left - block) / 2;
+    let top = start.top + (start.bottom - start.top - block) / 2;
+    for row in 0..2 {
+        for col in 0..2 {
+            let cell = RECT {
+                left: left + col * (size + gap),
+                top: top + row * (size + gap),
+                right: left + col * (size + gap) + size,
+                bottom: top + row * (size + gap) + size,
+            };
+            fill_round(hdc, &cell, color, dpi);
+        }
+    }
+}
+
+fn paint_task_icon(hdc: HDC, paint: &TaskbarPaint<'_>, window: &TaskWindow, button: RECT) {
+    let size = scale_px(20, paint.layout.dpi);
+    let left = button.left + scale_px(8, paint.layout.dpi);
+    let top = button.top + (button.bottom - button.top - size) / 2;
+    if let Some(handle) = (paint.icon_for)(&window.exe) {
+        unsafe {
+            let _ = DrawIconEx(
+                hdc,
+                left,
+                top,
+                HICON(handle as *mut _),
+                size,
+                size,
+                0,
+                None,
+                DI_NORMAL,
+            );
+        }
+        return;
+    }
+    let badge = RECT {
+        left,
+        top,
+        right: left + size,
+        bottom: top + size,
+    };
+    fill_round(hdc, &badge, paint.theme.muted, paint.layout.dpi);
+    let initial = window.title.chars().next().unwrap_or('?').to_string();
     draw_label(hdc, badge, &initial, true);
 }
 

@@ -1,17 +1,22 @@
 use rust_shell_core::{is_taskbar_window, WindowSnapshot};
-use windows::core::BOOL;
-use windows::Win32::Foundation::{HWND, LPARAM, TRUE};
+use std::path::PathBuf;
+use windows::core::{BOOL, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, TRUE};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetAncestor, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW,
-    IsIconic, IsWindowVisible, GA_ROOT, GWL_EXSTYLE, GW_OWNER, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, GA_ROOT, GWL_EXSTYLE, GW_OWNER,
+    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskWindow {
     pub hwnd: isize,
     pub title: String,
+    pub exe: PathBuf,
     pub active: bool,
     pub minimized: bool,
 }
@@ -68,11 +73,43 @@ fn snapshot(hwnd: HWND, shell_hwnds: &[isize], foreground: isize) -> Option<Task
         Some(TaskWindow {
             hwnd: hwnd.0 as isize,
             title,
+            exe: process_image_path(hwnd).unwrap_or_default(),
             active: hwnd.0 as isize == foreground,
             minimized: unsafe { IsIconic(hwnd) } == TRUE,
         })
     } else {
         None
+    }
+}
+
+fn process_image_path(hwnd: HWND) -> Option<PathBuf> {
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    if pid == 0 {
+        return None;
+    }
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut buf = [0u16; 512];
+    let mut len = buf.len() as u32;
+    let ok = unsafe {
+        QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+    };
+    unsafe {
+        let _ = CloseHandle(process);
+    }
+    if ok.is_err() || len == 0 {
+        None
+    } else {
+        Some(PathBuf::from(String::from_utf16_lossy(
+            &buf[..len as usize],
+        )))
     }
 }
 

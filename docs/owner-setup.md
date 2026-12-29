@@ -48,3 +48,4 @@ VM 名稱必須是 `RustShellTest`。
 5. 若 `shelltest.cred.xml` 不存在，用 `Get-Credential` 建立 DPAPI 認證檔。
 6. 對外發布前購買或準備程式碼簽章憑證。未簽章是已知風險。
 7. 混合 DPI 要另接第二螢幕後再測。
+8. 在 VM 截開始功能表與工作列，確認真實 exe/lnk 圖示出現。主機預覽只能用字母徽章。

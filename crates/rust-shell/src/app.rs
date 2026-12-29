@@ -61,6 +61,7 @@ struct AppState {
     user_name: String,
     icons: IconCache,
     clock: String,
+    date: String,
     search_brush: isize,
     effects: Option<ShellEffects>,
 }
@@ -140,16 +141,24 @@ pub fn paint_taskbar(hwnd: HWND) {
         let dpi = dpi_for_window(hwnd);
         if state.clock.is_empty() {
             state.clock = clock_text();
+            state.date = date_text();
         }
-        let paint = TaskbarPaint {
-            layout: TaskbarLayout::for_dpi(dpi),
-            theme: Theme::current(),
-            windows: &state.windows,
-            clock: &state.clock,
-            hover: state.hover.clone(),
-            pressed: state.pressed.clone(),
+        if state.icons.drain() {
+            request_taskbar_icons(&mut state);
+        }
+        let hits = {
+            let paint = TaskbarPaint {
+                layout: TaskbarLayout::for_dpi(dpi),
+                theme: Theme::current(),
+                windows: &state.windows,
+                clock: &state.clock,
+                date: &state.date,
+                hover: state.hover.clone(),
+                pressed: state.pressed.clone(),
+                icon_for: &|path| state.icons.get(path),
+            };
+            gdi_paint_taskbar(hwnd, &paint)
         };
-        let hits = gdi_paint_taskbar(hwnd, &paint);
         state
             .taskbar_hits
             .retain(|(bar, _, _)| *bar != hwnd.0 as isize);
@@ -166,6 +175,7 @@ pub fn refresh_taskbar() {
         let mut shell = vec![state.desktop, state.start];
         shell.extend(state.taskbars.iter().copied());
         state.windows = enumerate_task_windows(&shell);
+        request_taskbar_icons(&mut state);
         for bar in state.taskbars.clone() {
             let hwnd = HWND(bar as *mut _);
             taskbar::position_appbar(hwnd);
@@ -178,12 +188,28 @@ pub fn refresh_clock() {
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         let next = clock_text();
-        if next == state.clock {
+        let next_date = date_text();
+        if next == state.clock && next_date == state.date {
             return;
         }
         state.clock = next;
+        state.date = next_date;
         for bar in state.taskbars.clone() {
             invalidate(HWND(bar as *mut _));
+        }
+    });
+}
+
+pub fn drain_taskbar_icons(hwnd: HWND) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.icons.drain() {
+            request_taskbar_icons(&mut state);
+            for bar in state.taskbars.clone() {
+                invalidate(HWND(bar as *mut _));
+            }
+        } else {
+            invalidate(hwnd);
         }
     });
 }
@@ -566,6 +592,9 @@ unsafe extern "system" fn start_proc(
                 if state.icons.drain() {
                     request_start_icons(&mut state);
                     invalidate(hwnd);
+                    for bar in state.taskbars.clone() {
+                        invalidate(HWND(bar as *mut _));
+                    }
                 }
             });
             LRESULT(0)
@@ -810,4 +839,22 @@ fn hit(rect: RECT, x: i32, y: i32) -> bool {
 fn clock_text() -> String {
     let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     format!("{:02}:{:02}", now.wHour, now.wMinute)
+}
+
+fn date_text() -> String {
+    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{}/{}", now.wMonth, now.wDay)
+}
+
+fn request_taskbar_icons(state: &mut AppState) {
+    let hwnd = state.taskbar;
+    let paths: Vec<_> = state
+        .windows
+        .iter()
+        .map(|window| window.exe.clone())
+        .filter(|path| !path.as_os_str().is_empty())
+        .collect();
+    for path in paths {
+        state.icons.request(path, hwnd);
+    }
 }

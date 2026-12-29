@@ -260,6 +260,10 @@ unsafe extern "system" fn wnd_proc(
             crate::app::paint_taskbar(hwnd);
             LRESULT(0)
         }
+        crate::icons::WM_START_ICONS => {
+            crate::app::drain_taskbar_icons(hwnd);
+            LRESULT(0)
+        }
         WM_APPBAR => {
             match wparam.0 as u32 {
                 ABN_POSCHANGED | ABN_FULLSCREENAPP | ABN_WINDOWARRANGE => {

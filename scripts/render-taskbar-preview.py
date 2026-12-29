@@ -63,27 +63,38 @@ def render(scene: dict, titles: list[str], hover: str | None, out: Path) -> None
     scale = scene["dpi"] / 96
     image = Image.new("RGB", (scene["width"], scene["height"]), colorref(scene["background"]))
     draw = ImageDraw.Draw(image)
+    hair = (180, 180, 180) if scene["dark"] else (96, 96, 96)
+    draw.line([(0, 0), (scene["width"], 0)], fill=hair)
     body = font(max(12, int(14 * scale)))
+    caption = font(max(10, int(12 * scale)))
     radius = max(3, int(4 * scale))
-    start_fill = scene["hover"] if hover == "start" else scene["muted"]
-    rounded(draw, scene["start"], colorref(start_fill), radius)
-    draw.text(
-        (
-            (scene["start"]["left"] + scene["start"]["right"]) / 2,
-            (scene["start"]["top"] + scene["start"]["bottom"]) / 2,
-        ),
-        "開始",
-        fill=colorref(scene["foreground"]),
-        font=body,
-        anchor="mm",
-    )
+    start = scene["start"]
+    if hover == "start":
+        rounded(draw, start, colorref(scene["hover"]), radius)
+    mark = max(5, int(6 * scale))
+    gap = max(2, int(2 * scale))
+    block = mark * 2 + gap
+    left = start["left"] + (start["right"] - start["left"] - block) / 2
+    top = start["top"] + (start["bottom"] - start["top"] - block) / 2
+    accent = colorref(scene["accent"])
+    for row in range(2):
+        for col in range(2):
+            x = left + col * (mark + gap)
+            y = top + row * (mark + gap)
+            draw.rounded_rectangle([x, y, x + mark, y + mark], radius=1, fill=accent)
     for index, rect in enumerate(scene["windows"]):
         title = titles[index] if index < len(titles) else f"Window {index + 1}"
         hovered = hover == f"window-{index}"
-        fill = scene["hover"] if hovered else scene["muted"]
-        rounded(draw, rect, colorref(fill), radius)
+        active = index == 0
+        if hovered or active:
+            rounded(draw, rect, colorref(scene["hover"] if hovered else scene["muted"]), radius)
+        icon = max(16, int(20 * scale))
+        ix = rect["left"] + int(8 * scale)
+        iy = (rect["top"] + rect["bottom"] - icon) / 2
+        draw.rounded_rectangle([ix, iy, ix + icon, iy + icon], radius=3, fill=colorref(scene["muted"]))
+        draw.text((ix + icon / 2, iy + icon / 2), title[0], fill=colorref(scene["foreground"]), font=caption, anchor="mm")
         draw.text(
-            (rect["left"] + int(8 * scale), (rect["top"] + rect["bottom"]) / 2),
+            (rect["left"] + int(32 * scale), (rect["top"] + rect["bottom"]) / 2),
             title,
             fill=colorref(scene["foreground"]),
             font=body,
@@ -97,13 +108,9 @@ def render(scene: dict, titles: list[str], hover: str | None, out: Path) -> None
             fill=colorref(scene["accent"]),
         )
     clock = scene["clock"]
-    draw.text(
-        ((clock["left"] + clock["right"]) / 2, (clock["top"] + clock["bottom"]) / 2),
-        "17:08",
-        fill=colorref(scene["foreground"]),
-        font=body,
-        anchor="mm",
-    )
+    cx = (clock["left"] + clock["right"]) / 2
+    draw.text((cx, (clock["top"] + clock["bottom"]) / 2 - int(6 * scale)), "17:08", fill=colorref(scene["foreground"]), font=body, anchor="mm")
+    draw.text((cx, (clock["top"] + clock["bottom"]) / 2 + int(8 * scale)), "12/29", fill=colorref(scene.get("subtle", scene["foreground"])), font=caption, anchor="mm")
     desktop = Image.new("RGB", (scene["width"], scene["height"] + int(220 * scale)), (18, 18, 20) if scene["dark"] else (232, 236, 240))
     desktop.paste(image, (0, desktop.height - scene["height"]))
     desktop.save(out)
