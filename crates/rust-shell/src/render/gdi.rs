@@ -198,13 +198,25 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
                     paint.layout.dpi,
                 );
             }
-            draw_overflow_glyph(
+            if !crate::render::fluent_glyphs::draw_fluent_glyph(
                 hdc,
                 overflow,
+                if paint.overflow_open {
+                    crate::render::fluent_glyphs::GLYPH_CHEVRON_DOWN
+                } else {
+                    crate::render::fluent_glyphs::GLYPH_CHEVRON_UP
+                },
                 paint.theme.foreground,
                 paint.layout.dpi,
-                paint.overflow_open,
-            );
+            ) {
+                draw_overflow_glyph(
+                    hdc,
+                    overflow,
+                    paint.theme.foreground,
+                    paint.layout.dpi,
+                    paint.overflow_open,
+                );
+            }
             hits.push((overflow, HitTarget::TrayOverflow));
         }
         if scene.system_pill.width() > 0 {
@@ -940,6 +952,14 @@ fn draw_overflow_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32, open: bool) {
 }
 
 fn draw_system_tray_glyph(hdc: HDC, rect: RECT, glyph: TrayGlyph, color: u32, dpi: u32) {
+    let codepoint = match glyph {
+        TrayGlyph::Network => crate::render::fluent_glyphs::GLYPH_WIFI,
+        TrayGlyph::Volume => crate::render::fluent_glyphs::GLYPH_VOLUME,
+        TrayGlyph::Battery => crate::render::fluent_glyphs::GLYPH_BATTERY,
+    };
+    if crate::render::fluent_glyphs::draw_fluent_glyph(hdc, rect, codepoint, color, dpi) {
+        return;
+    }
     match glyph {
         TrayGlyph::Network => draw_network_glyph(hdc, rect, color, dpi),
         TrayGlyph::Volume => draw_volume_glyph(hdc, rect, color, dpi),

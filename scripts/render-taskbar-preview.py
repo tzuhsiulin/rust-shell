@@ -61,11 +61,22 @@ def rounded(draw: ImageDraw.ImageDraw, rect: dict, fill: tuple[int, int, int], r
     )
 
 
+def draw_aa_glyph(image: Image.Image, rect: dict, painter, color: tuple[int, int, int], scale: float) -> None:
+    factor = 4
+    width = max(1, rect["right"] - rect["left"])
+    height = max(1, rect["bottom"] - rect["top"])
+    layer = Image.new("RGBA", (width * factor, height * factor), (0, 0, 0, 0))
+    local = {"left": 0, "top": 0, "right": width * factor, "bottom": height * factor}
+    painter(ImageDraw.Draw(layer), local, color, scale * factor)
+    glyph = layer.resize((width, height), Image.Resampling.LANCZOS)
+    image.paste(glyph, (rect["left"], rect["top"]), glyph)
+
+
 def draw_overflow_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, int, int], scale: float, open: bool = False) -> None:
     cx = (rect["left"] + rect["right"]) / 2
     cy = (rect["top"] + rect["bottom"]) / 2
     arm = 5 * scale
-    width = max(2, int(2 * scale))
+    width = max(2, int(round(1.5 * scale)))
     if open:
         draw.line([(cx - arm, cy - arm / 2), (cx, cy + arm / 2), (cx + arm, cy - arm / 2)], fill=color, width=width)
     else:
@@ -73,23 +84,25 @@ def draw_overflow_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int,
 
 
 def draw_network_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, int, int], scale: float) -> None:
-    stroke = max(1, int(round(scale)))
-    cx = int(round((rect["left"] + rect["right"]) / 2))
-    cy = int(round(rect["bottom"] - 3 * scale))
-    for radius in (int(round(3 * scale)), int(round(5 * scale)), int(round(7 * scale))):
+    stroke = max(2, int(round(1.25 * scale)))
+    cx = (rect["left"] + rect["right"]) / 2
+    cy = rect["bottom"] - 3 * scale
+    for radius in (3.2 * scale, 5.6 * scale, 8.0 * scale):
         draw.arc(
             [cx - radius, cy - radius, cx + radius, cy + radius],
-            start=200,
-            end=340,
+            start=210,
+            end=330,
             fill=color,
             width=stroke,
         )
-    draw.ellipse([cx - stroke, cy - stroke, cx + stroke, cy + stroke], fill=color)
+    dot = max(2, int(round(1.4 * scale)))
+    draw.ellipse([cx - dot, cy - dot, cx + dot, cy + dot], fill=color)
 
 
 def draw_volume_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, int, int], scale: float) -> None:
     cx = (rect["left"] + rect["right"]) / 2 - 1 * scale
     cy = (rect["top"] + rect["bottom"]) / 2
+    stroke = max(2, int(round(1.25 * scale)))
     draw.polygon(
         [
             (cx - 5 * scale, cy - 2 * scale),
@@ -99,27 +112,30 @@ def draw_volume_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, i
             (cx - 2 * scale, cy + 2 * scale),
             (cx - 5 * scale, cy + 2 * scale),
         ],
-        fill=color,
+        outline=color,
     )
     draw.arc(
         [cx + 1 * scale, cy - 4 * scale, cx + 7 * scale, cy + 4 * scale],
         start=300,
         end=60,
         fill=color,
-        width=max(2, int(2 * scale)),
+        width=stroke,
     )
 
 
 def draw_battery_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, int, int], scale: float) -> None:
+    stroke = max(2, int(round(1.25 * scale)))
     body = [
         rect["left"] + 1 * scale,
         rect["top"] + 4 * scale,
         rect["right"] - 3 * scale,
         rect["bottom"] - 4 * scale,
     ]
-    draw.rounded_rectangle(body, radius=max(1, int(2 * scale)), outline=color, width=max(2, int(2 * scale)))
+    draw.rounded_rectangle(body, radius=max(1, int(2 * scale)), outline=color, width=stroke)
+    inset = stroke + scale
+    fill_right = body[0] + inset + (body[2] - body[0] - inset * 2) * 0.7
     draw.rectangle(
-        [body[0] + 2 * scale, body[1] + 2 * scale, body[2] - 2 * scale, body[3] - 2 * scale],
+        [body[0] + inset, body[1] + inset, fill_right, body[3] - inset],
         fill=color,
     )
     draw.rectangle(
@@ -183,24 +199,27 @@ def render_bar(scene: dict, titles: list[str], hover: str | None, image: Image.I
     if overflow:
         if hover in {"overflow", "overflow-open"}:
             rounded(draw, overflow, colorref(scene["hover"]), radius)
-        draw_overflow_glyph(
-            draw,
+        draw_aa_glyph(
+            image,
             overflow,
+            lambda draw, rect, color, glyph_scale: draw_overflow_glyph(
+                draw, rect, color, glyph_scale, open=hover == "overflow-open"
+            ),
             colorref(scene["foreground"]),
             scale,
-            open=hover == "overflow-open",
         )
     pill = scene.get("system_pill")
     if pill and hover == "system":
         rounded(draw, pill, colorref(scene["hover"]), radius)
     for rect in scene.get("system_icons", []):
         kind = rect.get("kind", "system")
-        if kind == "network":
-            draw_network_glyph(draw, rect, colorref(scene["foreground"]), scale)
-        elif kind == "volume":
-            draw_volume_glyph(draw, rect, colorref(scene["foreground"]), scale)
-        elif kind == "battery":
-            draw_battery_glyph(draw, rect, colorref(scene["foreground"]), scale)
+        painter = {
+            "network": draw_network_glyph,
+            "volume": draw_volume_glyph,
+            "battery": draw_battery_glyph,
+        }.get(kind)
+        if painter:
+            draw_aa_glyph(image, rect, painter, colorref(scene["foreground"]), scale)
     if scene.get("pip"):
         pip = scene["pip"]
         draw.rounded_rectangle(

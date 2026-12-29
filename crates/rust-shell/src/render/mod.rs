@@ -5,6 +5,7 @@
 //! GPU animations can grow without rewriting the taskbar.
 
 mod composition;
+pub(crate) mod fluent_glyphs;
 mod gdi;
 
 pub use composition::CompositionEffects;
