@@ -193,11 +193,72 @@ def draw_search_glyph(draw: ImageDraw.ImageDraw, box: list[int], color: tuple[in
     draw.line([(cx + 5, cy + 5), (cx + 10, cy + 10)], fill=color, width=2)
 
 
+def wrap_tile_label(name: str, width: int, face) -> tuple[str, str | None]:
+    def measure(text: str) -> float:
+        return draw_textlength(text, face)
+
+    if measure(name) <= width:
+        return name, None
+    words = name.split()
+    if len(words) <= 1:
+        return split_wide_word(name, width, measure)
+    first = ""
+    consumed = 0
+    for index, word in enumerate(words):
+        candidate = word if not first else f"{first} {word}"
+        if measure(candidate) <= width:
+            first = candidate
+            consumed = index + 1
+        else:
+            break
+    if consumed == 0:
+        head, tail = split_wide_word(words[0], width, measure)
+        rest = " ".join(part for part in [tail or "", " ".join(words[1:])] if part)
+        return head, rest or None
+    rest = " ".join(words[consumed:])
+    return first, rest or None
+
+
+def split_wide_word(word: str, width: int, measure) -> tuple[str, str | None]:
+    take = 1
+    for index in range(1, len(word) + 1):
+        if measure(word[:index]) > width:
+            break
+        take = index
+    rest = word[take:]
+    return word[:take], rest or None
+
+
+def draw_textlength(text: str, face) -> float:
+    dummy = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    return dummy.textlength(text, font=face)
+
+
+def draw_tile_label(draw: ImageDraw.ImageDraw, box: list[int], name: str, color, face) -> None:
+    left, top, right, bottom = box
+    width = right - left
+    first, rest = wrap_tile_label(name, width, face)
+    lines = [first]
+    if rest:
+        clipped = rest
+        if draw.textlength(clipped, font=face) > width:
+            while clipped and draw.textlength(clipped + "…", font=face) > width:
+                clipped = clipped[:-1]
+            clipped = (clipped + "…") if clipped else "…"
+        lines.append(clipped)
+    line_h = 14
+    total = line_h * len(lines)
+    y = top + max(0, (bottom - top - total) // 2)
+    for line in lines:
+        draw.text(((left + right) / 2, y + line_h / 2), line, fill=color, font=face, anchor="mm")
+        y += line_h
+
+
 def draw_power_glyph(draw: ImageDraw.ImageDraw, box: list[int], color: tuple[int, int, int]) -> None:
     left, top, right, bottom = box
     cx = (left + right) // 2
     cy = (top + bottom) // 2 + 1
-    draw.arc([cx - 7, cy - 7, cx + 7, cy + 7], start=40, end=320, fill=color, width=2)
+    draw.arc([cx - 7, cy - 6, cx + 7, cy + 8], start=40, end=320, fill=color, width=2)
     draw.line([(cx, cy - 9), (cx, cy - 1)], fill=color, width=2)
 
 
@@ -236,12 +297,12 @@ def panel_metrics(query: str) -> tuple[int, list[str], list[str], list[str]]:
         pinned, recommended, listed = [], [], items
     else:
         pinned, rest = items[:12], items[12:]
-        recommended, listed = rest[:4], rest[4:]
+        recommended, listed = [], rest
     y = 16 + 40 + 16
     if pinned:
         y += 20 + 8
         rows = (len(pinned) + 3) // 4
-        y += rows * 80 + max(rows - 1, 0) * 8 + 16
+        y += rows * 96 + max(rows - 1, 0) * 8 + 16
     else:
         y = 16 + 40 + 12
     if recommended:
@@ -269,11 +330,12 @@ def render_panel(
         height = 640
         listed = sorted(APPS, key=str.lower)
         pinned, recommended = [], []
-    bg = (32, 32, 32) if dark else (243, 243, 243)
+    bg = (44, 44, 44) if dark else (243, 243, 243)
     fg = (243, 243, 243) if dark else (26, 26, 26)
-    muted = (45, 45, 45) if dark else (229, 229, 229)
-    hover = (62, 62, 62) if dark else (218, 218, 218)
+    muted = (56, 56, 56) if dark else (229, 229, 229)
+    hover = (64, 64, 64) if dark else (218, 218, 218)
     subtle = (200, 200, 200) if dark else (96, 96, 96)
+    placeholder = (158, 158, 158) if dark else (95, 95, 95)
     accent = (96, 165, 250) if dark else (0, 95, 184)
     stroke = (92, 92, 98) if dark else (188, 190, 196)
     image = Image.new("RGBA", (width, height), (*bg, 255))
@@ -288,9 +350,13 @@ def render_panel(
     assert_bopomofo_glyphs(jump_strong)
     searching = bool(query)
     search = [16, 16, 464, 56]
-    draw.rounded_rectangle(search, radius=4, fill=muted, outline=accent if focus == "search" else muted, width=2)
+    search_fill = (255, 255, 255) if not dark else (50, 50, 50)
+    search_stroke = (229, 229, 229) if not dark else (58, 58, 58)
+    draw.rounded_rectangle(search, radius=4, fill=search_fill, outline=search_stroke, width=1)
+    if focus == "search":
+        draw.rectangle([20, 54, 460, 56], fill=accent)
     draw_search_glyph(draw, [28, 24, 48, 48], subtle)
-    draw.text((52, 36), query or "搜尋應用程式", fill=subtle if not query else fg, font=body, anchor="lm")
+    draw.text((54, 36), query or "搜尋應用程式", fill=placeholder if not query else fg, font=body, anchor="lm")
     y = 72
     visible = 0
     if pinned:
@@ -305,12 +371,12 @@ def render_panel(
             left = 16 + col * 112 + 8
             top = y + row * 88
             selected = focus == f"item-{index}"
-            draw.rounded_rectangle([left, top, left + 96, top + 80], radius=4, fill=hover if selected else bg)
+            draw.rounded_rectangle([left, top, left + 96, top + 96], radius=4, fill=hover if selected else bg)
             icon = [left + 28, top + 8, left + 68, top + 48]
             draw_app_icon(draw, icon, name)
-            draw.text((left + 48, top + 64), name, fill=fg, font=caption, anchor="mm")
+            draw_tile_label(draw, [left + 4, top + 52, left + 92, top + 92], name, fg, caption)
         rows = (len(pinned) + 3) // 4
-        y += rows * 80 + max(rows - 1, 0) * 8 + 16
+        y += rows * 96 + max(rows - 1, 0) * 8 + 16
         visible = len(pinned)
     if recommended:
         draw.text((16, y), "推薦", fill=subtle, font=caption)

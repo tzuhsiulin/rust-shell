@@ -1,0 +1,114 @@
+# Capture Start flyout screenshots on windows-latest.
+# Does not replace the shell. Light and dark are selected with RUST_SHELL_THEME.
+
+param(
+    [string]$Exe = '',
+    [string]$ProofDir = '',
+    [string]$Prefix = 'after'
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+if ([string]::IsNullOrWhiteSpace($ProofDir)) {
+    $ProofDir = Join-Path $env:RUNNER_TEMP 'start-flyout-shots'
+}
+if ([string]::IsNullOrWhiteSpace($Exe)) {
+    $Exe = Join-Path $PSScriptRoot '..\target\release\rust-shell.exe'
+}
+
+New-Item -ItemType Directory -Force -Path $ProofDir | Out-Null
+
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class StartShotNative {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hWnd, ref RECT lpRect);
+    [DllImport("user32.dll")]
+    public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+    [DllImport("user32.dll")]
+    public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+}
+"@
+
+function Save-WindowPng([IntPtr]$Hwnd, [string]$Path) {
+    $rect = New-Object 'StartShotNative+RECT'
+    if (-not [StartShotNative]::GetWindowRect($Hwnd, [ref]$rect)) { return $false }
+    $width = [Math]::Max(1, $rect.Right - $rect.Left)
+    $height = [Math]::Max(1, $rect.Bottom - $rect.Top)
+    $bmp = New-Object System.Drawing.Bitmap $width, $height
+    $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+    $hdc = $graphics.GetHdc()
+    $printed = [StartShotNative]::PrintWindow($Hwnd, $hdc, 2)
+    $graphics.ReleaseHdc($hdc)
+    if (-not $printed) {
+        $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bmp.Size)
+    }
+    $graphics.Dispose()
+    $bmp.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Dispose()
+    return (Test-Path -LiteralPath $Path)
+}
+
+function Set-AppsTheme([string]$Theme) {
+    $light = if ($Theme -eq 'dark') { 0 } else { 1 }
+    New-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Force | Out-Null
+    Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name 'AppsUseLightTheme' -Value $light -Type DWord
+}
+
+function Capture-Start([string]$Theme, [string]$Path) {
+    if (-not (Test-Path -LiteralPath $Exe)) {
+        throw "missing exe $Exe"
+    }
+    Set-AppsTheme $Theme
+    $stdoutPath = Join-Path $env:TEMP "rust-shell-start-$Theme-stdout.txt"
+    $stderrPath = Join-Path $env:TEMP "rust-shell-start-$Theme-stderr.txt"
+    Remove-Item -LiteralPath $stdoutPath, $stderrPath -ErrorAction SilentlyContinue
+    $env:RUST_SHELL_THEME = $Theme
+    $proc = Start-Process -FilePath $Exe -ArgumentList '--dev' -PassThru -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+    try {
+        $deadline = (Get-Date).AddSeconds(8)
+        $taskbar = [IntPtr]::Zero
+        while ((Get-Date) -lt $deadline) {
+            $proc.Refresh()
+            if ($proc.HasExited) { throw "shell exited before taskbar for $Theme" }
+            $taskbar = [StartShotNative]::FindWindow('RustShellTaskbar', [NullString]::Value)
+            if ($taskbar -ne [IntPtr]::Zero) { break }
+            Start-Sleep -Milliseconds 50
+        }
+        if ($taskbar -eq [IntPtr]::Zero) { throw "no taskbar for $Theme" }
+        [void][StartShotNative]::PostMessage($taskbar, 0x0100, [IntPtr]0x0D, [IntPtr]::Zero)
+        $startDeadline = (Get-Date).AddSeconds(5)
+        $start = [IntPtr]::Zero
+        while ((Get-Date) -lt $startDeadline) {
+            $start = [StartShotNative]::FindWindow('RustShellStart', [NullString]::Value)
+            if ($start -ne [IntPtr]::Zero) { break }
+            Start-Sleep -Milliseconds 50
+        }
+        if ($start -eq [IntPtr]::Zero) { throw "no Start window for $Theme" }
+        Start-Sleep -Seconds 3
+        if (-not (Save-WindowPng $start $Path)) { throw "capture failed for $Theme" }
+        Write-Host "screenshot=$Path"
+    }
+    finally {
+        if ($proc -and -not $proc.HasExited) {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            $proc.WaitForExit(5000) | Out-Null
+        }
+        Remove-Item Env:RUST_SHELL_THEME -ErrorAction SilentlyContinue
+    }
+}
+
+Capture-Start 'light' (Join-Path $ProofDir "$Prefix-start-light.png")
+Capture-Start 'dark' (Join-Path $ProofDir "$Prefix-start-dark.png")

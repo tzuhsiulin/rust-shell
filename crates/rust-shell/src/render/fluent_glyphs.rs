@@ -18,6 +18,7 @@ pub const GLYPH_VOLUME: u32 = 0xE767;
 pub const GLYPH_BATTERY: u32 = 0xE83F;
 pub const GLYPH_CHEVRON_UP: u32 = 0xE70E;
 pub const GLYPH_CHEVRON_DOWN: u32 = 0xE70D;
+pub const GLYPH_POWER: u32 = 0xE7E8;
 
 const FLUENT_FACE: &str = "Segoe Fluent Icons";
 const MDL2_FACE: &str = "Segoe MDL2 Assets";

@@ -2,7 +2,7 @@ use rust_shell_core::{EffectSettings, Palette};
 use windows::core::w;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
+    DwmSetWindowAttribute, DWMSBT_MAINWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     DWM_SYSTEMBACKDROP_TYPE, DWM_WINDOW_CORNER_PREFERENCE,
 };
@@ -21,11 +21,18 @@ pub struct Theme {
     pub hover: u32,
     pub pressed: u32,
     pub subtle: u32,
+    pub placeholder: u32,
+    pub footer: u32,
+    pub stroke: u32,
 }
 
 impl Theme {
     pub fn current() -> Self {
         Self::from_palette(Palette::current(!apps_use_light_theme()))
+    }
+
+    pub fn flyout() -> Self {
+        Self::from_palette(Palette::flyout(!apps_use_light_theme()))
     }
 
     pub fn from_palette(palette: Palette) -> Self {
@@ -38,6 +45,9 @@ impl Theme {
             hover: palette.hover,
             pressed: palette.pressed,
             subtle: palette.subtle,
+            placeholder: palette.placeholder,
+            footer: palette.footer,
+            stroke: palette.stroke,
         }
     }
 }
@@ -57,7 +67,6 @@ pub fn effect_settings() -> EffectSettings {
 #[derive(Clone, Copy)]
 pub enum Backdrop {
     MicaLike,
-    Acrylic,
 }
 
 pub fn apply_fluent_chrome(hwnd: HWND, dark: bool) {
@@ -86,7 +95,6 @@ pub fn apply_fluent_chrome(hwnd: HWND, dark: bool) {
 pub fn apply_backdrop(hwnd: HWND, backdrop: Backdrop) {
     let value: DWM_SYSTEMBACKDROP_TYPE = match backdrop {
         Backdrop::MicaLike => DWMSBT_MAINWINDOW,
-        Backdrop::Acrylic => DWMSBT_TRANSIENTWINDOW,
     };
     unsafe {
         if let Err(error) = DwmSetWindowAttribute(
@@ -101,6 +109,9 @@ pub fn apply_backdrop(hwnd: HWND, backdrop: Backdrop) {
 }
 
 fn apps_use_light_theme() -> bool {
+    if let Ok(value) = std::env::var("RUST_SHELL_THEME") {
+        return !value.eq_ignore_ascii_case("dark");
+    }
     let mut data: u32 = 1;
     let mut size = std::mem::size_of::<u32>() as u32;
     let status = unsafe {

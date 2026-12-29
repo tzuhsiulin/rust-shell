@@ -4,7 +4,8 @@
 param(
     [string]$Exe = '',
     [int]$Runs = 5,
-    [string]$Label = 'current'
+    [string]$Label = 'current',
+    [switch]$DropWarmup
 )
 
 Set-StrictMode -Version Latest
@@ -52,6 +53,14 @@ function Get-Median([int[]]$Values) {
         return $sorted[$mid]
     }
     return [int][math]::Round(($sorted[$mid] + $sorted[$mid + 1]) / 2)
+}
+
+function Get-Percentile([int[]]$Values, [double]$Percentile) {
+    $sorted = @($Values | Sort-Object)
+    $rank = [int][math]::Ceiling($Percentile * $sorted.Count)
+    if ($rank -lt 1) { $rank = 1 }
+    if ($rank -gt $sorted.Count) { $rank = $sorted.Count }
+    return $sorted[$rank - 1]
 }
 
 function Measure-ShellOnce([string]$Path) {
@@ -109,20 +118,33 @@ for ($run = 1; $run -le $Runs; $run++) {
     Start-Sleep -Milliseconds 400
 }
 
-$coldMedian = Get-Median $cold.ToArray()
-$coldMin = ($cold | Measure-Object -Minimum).Minimum
-$coldMax = ($cold | Measure-Object -Maximum).Maximum
+$sampleCold = $cold.ToArray()
+$sampleWorking = $working.ToArray()
+$samplePrivate = $private.ToArray()
+if ($DropWarmup) {
+    if ($sampleCold.Count -lt 2) { throw "DropWarmup needs at least 2 runs" }
+    $sampleCold = $sampleCold[1..($sampleCold.Count - 1)]
+    $sampleWorking = $sampleWorking[1..($sampleWorking.Count - 1)]
+    $samplePrivate = $samplePrivate[1..($samplePrivate.Count - 1)]
+}
+
+$coldMedian = Get-Median $sampleCold
+$coldP90 = Get-Percentile $sampleCold 0.9
+$coldMin = ($sampleCold | Measure-Object -Minimum).Minimum
+$coldMax = ($sampleCold | Measure-Object -Maximum).Maximum
 $coldSpread = $coldMax - $coldMin
-$workingMedian = Get-Median ($working | ForEach-Object { [int]$_ })
-$privateMedian = Get-Median ($private | ForEach-Object { [int]$_ })
+$workingMedian = Get-Median ($sampleWorking | ForEach-Object { [int]$_ })
+$privateMedian = Get-Median ($samplePrivate | ForEach-Object { [int]$_ })
 
 Write-Host "label=$Label"
 Write-Host "binary_bytes=$size"
 Write-Host "cold_start_ms=$coldMedian"
 Write-Host "cold_start_median_ms=$coldMedian"
+Write-Host "cold_start_p90_ms=$coldP90"
 Write-Host "cold_start_min_ms=$coldMin"
 Write-Host "cold_start_max_ms=$coldMax"
 Write-Host "cold_start_spread_ms=$coldSpread"
+Write-Host "cold_start_samples=$($sampleCold.Count)"
 Write-Host "working_set_bytes=$workingMedian"
 Write-Host "private_bytes=$privateMedian"
 Write-Host "visible=True"

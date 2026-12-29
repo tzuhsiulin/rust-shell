@@ -23,6 +23,28 @@ jobs:
         run: cargo test --workspace --locked
       - name: Release build
         run: cargo build --workspace --release --locked
+      - name: Measure main vs branch cold start
+        shell: pwsh
+        run: |
+          git worktree add --detach "$env:RUNNER_TEMP\main-perf" origin/main
+          cargo build --workspace --release --locked --manifest-path "$env:RUNNER_TEMP\main-perf\Cargo.toml" --target-dir "$env:RUNNER_TEMP\main-perf-target"
+          powershell -File scripts/ci-windows-perf.ps1 -Exe "$env:RUNNER_TEMP\main-perf-target\release\rust-shell.exe" -Runs 15 -DropWarmup -Label main
+          powershell -File scripts/ci-windows-perf.ps1 -Exe ".\target\release\rust-shell.exe" -Runs 15 -DropWarmup -Label branch
+      - name: Capture Start flyout screenshots
+        shell: pwsh
+        run: |
+          $shots = Join-Path $env:RUNNER_TEMP 'start-flyout-shots'
+          New-Item -ItemType Directory -Force -Path $shots | Out-Null
+          git worktree add --detach "$env:RUNNER_TEMP\main-start" origin/main
+          cargo build --workspace --release --locked --manifest-path "$env:RUNNER_TEMP\main-start\Cargo.toml" --target-dir "$env:RUNNER_TEMP\main-start-target"
+          powershell -File scripts/ci-windows-start-shots.ps1 -Exe "$env:RUNNER_TEMP\main-start-target\release\rust-shell.exe" -ProofDir $shots -Prefix before
+          powershell -File scripts/ci-windows-start-shots.ps1 -Exe ".\target\release\rust-shell.exe" -ProofDir $shots -Prefix after
+      - name: Upload Start flyout screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: start-flyout-shots
+          path: ${{ runner.temp }}/start-flyout-shots
+          if-no-files-found: error
       - name: Prove Start icon extraction
         shell: pwsh
         run: powershell -File scripts/ci-windows-start-icons.ps1

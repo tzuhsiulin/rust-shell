@@ -28,7 +28,7 @@ pub const START_PINNED_COUNT: usize = 12;
 pub const START_RECOMMENDED_COUNT: usize = 4;
 pub const START_PINNED_COLS: i32 = 4;
 pub const START_TILE: i32 = 96;
-pub const START_TILE_HEIGHT: i32 = 80;
+pub const START_TILE_HEIGHT: i32 = 96;
 pub const START_LIST_ROW: i32 = 40;
 pub const START_FOOTER: i32 = 56;
 pub const START_ICON: i32 = 24;
@@ -60,6 +60,9 @@ pub struct Palette {
     pub hover: u32,
     pub pressed: u32,
     pub subtle: u32,
+    pub placeholder: u32,
+    pub footer: u32,
+    pub stroke: u32,
 }
 
 impl Palette {
@@ -73,6 +76,9 @@ impl Palette {
             hover: rgb(218, 218, 218),
             pressed: rgb(204, 204, 204),
             subtle: rgb(96, 96, 96),
+            placeholder: rgb(95, 95, 95),
+            footer: rgb(238, 238, 238),
+            stroke: rgb(229, 229, 229),
         }
     }
 
@@ -86,6 +92,39 @@ impl Palette {
             hover: rgb(62, 62, 62),
             pressed: rgb(72, 72, 72),
             subtle: rgb(200, 200, 200),
+            placeholder: rgb(158, 158, 158),
+            footer: rgb(28, 28, 28),
+            stroke: rgb(58, 58, 58),
+        }
+    }
+
+    pub fn flyout_light() -> Self {
+        let mut palette = Self::light();
+        palette.muted = rgb(255, 255, 255);
+        palette
+    }
+
+    pub fn flyout_dark() -> Self {
+        Self {
+            dark: true,
+            background: rgb(44, 44, 44),
+            foreground: rgb(243, 243, 243),
+            accent: rgb(96, 165, 250),
+            muted: rgb(50, 50, 50),
+            hover: rgb(64, 64, 64),
+            pressed: rgb(72, 72, 72),
+            subtle: rgb(200, 200, 200),
+            placeholder: rgb(158, 158, 158),
+            footer: rgb(37, 37, 37),
+            stroke: rgb(58, 58, 58),
+        }
+    }
+
+    pub fn flyout(dark: bool) -> Self {
+        if dark {
+            Self::flyout_dark()
+        } else {
+            Self::flyout_light()
         }
     }
 
@@ -169,6 +208,30 @@ mod tests {
         assert!(contrast_ratio(dark.subtle, dark.background) >= 4.5);
         assert!(contrast_ratio(light.foreground, light.background) >= 4.5);
         assert!(contrast_ratio(dark.foreground, dark.background) >= 4.5);
+    }
+
+    #[test]
+    fn flyout_surfaces_match_fluent_and_keep_text_contrast() {
+        let light = Palette::flyout_light();
+        let dark = Palette::flyout_dark();
+        assert_eq!(light.background, rgb(243, 243, 243));
+        assert_eq!(dark.background, rgb(44, 44, 44));
+        assert!(contrast_ratio(light.foreground, light.background) >= 4.5);
+        assert!(contrast_ratio(dark.foreground, dark.background) >= 4.5);
+        assert!(contrast_ratio(light.subtle, light.background) >= 4.5);
+        assert!(contrast_ratio(dark.subtle, dark.background) >= 4.5);
+        assert_eq!(light.placeholder, rgb(95, 95, 95));
+        assert_eq!(dark.placeholder, rgb(158, 158, 158));
+        assert!(contrast_ratio(light.placeholder, light.muted) >= 4.5);
+        assert!(contrast_ratio(dark.placeholder, dark.muted) >= 4.5);
+        assert!(
+            contrast_ratio(light.placeholder, light.muted)
+                < contrast_ratio(light.foreground, light.muted)
+        );
+        assert!(
+            contrast_ratio(dark.placeholder, dark.muted)
+                < contrast_ratio(dark.foreground, dark.muted)
+        );
     }
 
     #[test]

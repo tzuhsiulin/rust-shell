@@ -20,17 +20,22 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateSolidBrush, SetBkColor, SetTextColor};
+use windows::Win32::Graphics::Gdi::{
+    CreateSolidBrush, DrawTextW, GetDC, InvalidateRect, ReleaseDC, SelectObject, SetBkColor,
+    SetBkMode, SetTextColor, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HGDIOBJ, TRANSPARENT,
+};
 use windows::Win32::System::Shutdown::{
     ExitWindowsEx, EWX_LOGOFF, EWX_REBOOT, EWX_SHUTDOWN, SHUTDOWN_REASON,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    GetWindowTextW, LoadCursorW, RegisterClassW, SendMessageW, SetWindowLongPtrW, SetWindowPos,
+    CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    GetClientRect, GetMessageW, GetSystemMetrics, GetWindowTextLengthW, GetWindowTextW, HideCaret,
+    LoadCursorW, RegisterClassW, SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowCaret,
     ShowWindow, TranslateMessage, EN_CHANGE, ES_AUTOHSCROLL, GWLP_WNDPROC, HMENU, IDC_ARROW, MSG,
-    SET_WINDOW_POS_FLAGS, SWP_NOZORDER, SW_SHOW, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY,
-    WM_KEYDOWN, WM_LBUTTONUP, WM_PAINT, WNDCLASSW, WNDPROC, WS_CHILD, WS_POPUP, WS_VISIBLE,
+    SET_WINDOW_POS_FLAGS, SM_CXBORDER, SWP_NOZORDER, SW_SHOW, WM_COMMAND, WM_CTLCOLOREDIT,
+    WM_DESTROY, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONUP, WM_PAINT, WM_SETFOCUS, WNDCLASSW, WNDPROC,
+    WS_CHILD, WS_POPUP, WS_VISIBLE,
 };
 
 const START_CLASS: windows::core::PCWSTR = w!("RustShellStart");
@@ -68,6 +73,8 @@ struct AppState {
     scrollbar_visible: bool,
     user_name: String,
     icons: IconCache,
+    recent_apps: Vec<String>,
+    recommended_count: usize,
     clock: String,
     date: String,
     search_brush: isize,
@@ -385,7 +392,7 @@ fn toggle_start() {
 }
 
 fn open_start() -> windows::core::Result<()> {
-    let theme = Theme::current();
+    let theme = Theme::flyout();
     unsafe {
         let instance = crate::win::module_instance()?;
         let taskbar = STATE.with(|state| HWND(state.borrow().taskbar as *mut _));
@@ -393,8 +400,10 @@ fn open_start() -> windows::core::Result<()> {
         let width = scale_px(START_WIDTH, dpi);
         let items = enumerate_start_menu();
         let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
-        let visible = filter_start_indices(&names, "");
-        let (pinned, recommended, _) = split_start_browse(visible.len(), false);
+        let mut visible = filter_start_indices(&names, "");
+        sort_start_indices(&names, &mut visible);
+        let (pinned, _, _) = split_start_browse(visible.len(), false);
+        let recommended = recent_recommended_count(&items, &visible, pinned);
         let height = start_popup_height(dpi, pinned, recommended, 0, false);
         let mut rect = RECT::default();
         let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(taskbar, &mut rect);
@@ -413,7 +422,6 @@ fn open_start() -> windows::core::Result<()> {
             None,
         )?;
         apply_fluent_chrome(hwnd, theme.dark);
-        crate::theme::apply_backdrop(hwnd, crate::theme::Backdrop::Acrylic);
         STATE.with(|state| {
             let mut state = state.borrow_mut();
             state.start = hwnd.0 as isize;
@@ -432,10 +440,10 @@ fn open_start() -> windows::core::Result<()> {
             if state.user_name.is_empty() {
                 state.user_name = current_user_name();
             }
+            state.recent_apps = load_recent_apps();
             refresh_start_visible(&mut state);
             request_start_icons(&mut state);
             if let Some(effects) = state.effects.as_mut() {
-                let _ = effects.attach_functional_window(hwnd.0 as isize);
                 let _ = effects.play_popover_open();
             }
         });
@@ -491,6 +499,25 @@ fn create_search_edit(parent: HWND, dpi: u32) -> windows::core::Result<()> {
             Some(WPARAM(1)),
             Some(LPARAM(cue.as_ptr() as isize)),
         );
+        let font = windows::Win32::Graphics::Gdi::CreateFontW(
+            -scale_px(14, dpi),
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            windows::Win32::Graphics::Gdi::DEFAULT_CHARSET,
+            windows::Win32::Graphics::Gdi::OUT_DEFAULT_PRECIS,
+            windows::Win32::Graphics::Gdi::CLIP_DEFAULT_PRECIS,
+            windows::Win32::Graphics::Gdi::CLEARTYPE_QUALITY,
+            windows::Win32::Graphics::Gdi::FF_DONTCARE.0 as u32,
+            w!("Segoe UI Variable Text"),
+        );
+        if !font.is_invalid() {
+            let _ = SendMessageW(edit, 0x0030, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+        }
         STATE.with(|state| state.borrow_mut().start_edit = edit.0 as isize);
         Ok(())
     }
@@ -513,7 +540,56 @@ unsafe extern "system" fn edit_proc(
     }
     let previous = EDIT_PROC.load(std::sync::atomic::Ordering::SeqCst);
     let proc: WNDPROC = std::mem::transmute(previous);
-    CallWindowProcW(proc, hwnd, msg, wparam, lparam)
+    let result = CallWindowProcW(proc, hwnd, msg, wparam, lparam);
+    if msg == WM_PAINT {
+        paint_search_placeholder(hwnd);
+    } else if msg == WM_SETFOCUS || msg == WM_KILLFOCUS || msg == WM_KEYDOWN {
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, true);
+        }
+    }
+    result
+}
+
+fn paint_search_placeholder(hwnd: HWND) {
+    unsafe {
+        if GetWindowTextLengthW(hwnd) > 0 {
+            return;
+        }
+        let _ = HideCaret(Some(hwnd));
+        let hdc = GetDC(Some(hwnd));
+        if hdc.is_invalid() {
+            let _ = ShowCaret(Some(hwnd));
+            return;
+        }
+        let mut rect = RECT::default();
+        let _ = GetClientRect(hwnd, &mut rect);
+        let margins = SendMessageW(hwnd, 0x00D4, Some(WPARAM(0)), Some(LPARAM(0))).0 as u32;
+        let left_margin = (margins & 0xFFFF) as i32;
+        let caret_w = GetSystemMetrics(SM_CXBORDER).max(1);
+        rect.left += left_margin + caret_w;
+        let theme = Theme::flyout();
+        let font = SendMessageW(hwnd, 0x0031, Some(WPARAM(0)), Some(LPARAM(0)));
+        let old = if font.0 == 0 {
+            HGDIOBJ::default()
+        } else {
+            SelectObject(hdc, HGDIOBJ(font.0 as *mut _))
+        };
+        let _ = SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, COLORREF(theme.placeholder));
+        let mut cue: Vec<u16> = "搜尋應用程式".encode_utf16().collect();
+        let _ = DrawTextW(
+            hdc,
+            &mut cue,
+            &mut rect,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+        if font.0 != 0 {
+            SelectObject(hdc, old);
+        }
+        let _ = ReleaseDC(Some(hwnd), hdc);
+        let _ = ShowCaret(Some(hwnd));
+    }
 }
 
 fn resize_start_popup(state: &AppState) {
@@ -524,7 +600,12 @@ fn resize_start_popup(state: &AppState) {
     let taskbar = HWND(state.taskbar as *mut _);
     let dpi = dpi_for_window(taskbar);
     let searching = !state.start_query.trim().is_empty();
-    let (pinned, recommended, list) = split_start_browse(state.start_visible.len(), searching);
+    let (pinned, _, list) = split_start_browse(state.start_visible.len(), searching);
+    let recommended = if searching || state.all_apps {
+        0
+    } else {
+        state.recommended_count
+    };
     let width = scale_px(START_WIDTH, dpi);
     let height = start_popup_height(dpi, pinned, recommended, list, state.all_apps || searching);
     unsafe {
@@ -551,8 +632,13 @@ fn refresh_start_visible(state: &mut AppState) {
     state.start_visible = filter_start_indices(&names, &state.start_query);
     if state.all_apps && state.start_query.trim().is_empty() {
         sort_all_apps_indices(&names, &mut state.start_visible);
+        state.recommended_count = 0;
     } else if !state.start_query.trim().is_empty() {
         sort_start_indices(&names, &mut state.start_visible);
+        state.recommended_count = 0;
+    } else {
+        sort_start_indices(&names, &mut state.start_visible);
+        arrange_browse_visible(state);
     }
     if let StartFocus::Item(index) = state.start_focus {
         if index >= state.start_visible.len() {
@@ -643,10 +729,11 @@ unsafe extern "system" fn start_proc(
                 let hits = {
                     let icon_for = |path: &std::path::Path| state.icons.get(path);
                     let paint = StartPaint {
-                        theme: Theme::current(),
+                        theme: Theme::flyout(),
                         dpi,
                         items: &state.start_items,
                         visible: &state.start_visible,
+                        recommended_count: state.recommended_count,
                         query: &state.start_query,
                         focus: state.start_focus,
                         hover: state.start_hover.clone(),
@@ -676,7 +763,7 @@ unsafe extern "system" fn start_proc(
             LRESULT(0)
         }
         WM_CTLCOLOREDIT => {
-            let theme = Theme::current();
+            let theme = Theme::flyout();
             let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut _);
             unsafe {
                 SetTextColor(hdc, COLORREF(theme.foreground));
@@ -841,6 +928,7 @@ fn start_click(x: i32, y: i32) {
         Some(HitTarget::StartItem(index)) => {
             let item = STATE.with(|state| state.borrow().start_items.get(index).cloned());
             if let Some(item) = item {
+                record_launch(&item.path);
                 launch_start_item(&item);
             }
             close_start();
@@ -951,7 +1039,12 @@ fn jump_allows_animation(state: &AppState) -> bool {
         .unwrap_or(false)
 }
 
-fn jump_present_groups(state: &AppState) -> (Vec<rust_shell_core::AllAppsGroup>, Vec<rust_shell_core::AllAppsGroup>) {
+fn jump_present_groups(
+    state: &AppState,
+) -> (
+    Vec<rust_shell_core::AllAppsGroup>,
+    Vec<rust_shell_core::AllAppsGroup>,
+) {
     let names: Vec<&str> = state
         .start_items
         .iter()
@@ -1226,6 +1319,7 @@ fn activate_start_focus() {
 fn launch_visible_item(index: usize) {
     let item = STATE.with(|state| state.borrow().start_items.get(index).cloned());
     if let Some(item) = item {
+        record_launch(&item.path);
         launch_start_item(&item);
     }
     close_start();
@@ -1310,6 +1404,86 @@ fn start_click_target(target: HitTarget) {
         }
         _ => {}
     }
+}
+
+fn arrange_browse_visible(state: &mut AppState) {
+    let pinned = state
+        .start_visible
+        .len()
+        .min(rust_shell_core::START_PINNED_COUNT);
+    let pinned_set: std::collections::HashSet<usize> =
+        state.start_visible.iter().copied().take(pinned).collect();
+    let mut recommended = Vec::new();
+    for path in &state.recent_apps {
+        if let Some(index) = state
+            .start_items
+            .iter()
+            .position(|item| item.path.to_string_lossy() == path.as_str())
+        {
+            if state.start_visible.contains(&index) && !pinned_set.contains(&index) {
+                recommended.push(index);
+            }
+        }
+        if recommended.len() == rust_shell_core::START_RECOMMENDED_COUNT {
+            break;
+        }
+    }
+    let mut next = state.start_visible[..pinned].to_vec();
+    next.extend(recommended.iter().copied());
+    for index in state.start_visible.iter().copied().skip(pinned) {
+        if !recommended.contains(&index) {
+            next.push(index);
+        }
+    }
+    state.start_visible = next;
+    state.recommended_count = recommended.len();
+}
+
+fn recent_recommended_count(items: &[StartItem], visible: &[usize], pinned: usize) -> usize {
+    let recent = load_recent_apps();
+    let pinned_set: std::collections::HashSet<usize> =
+        visible.iter().copied().take(pinned).collect();
+    let mut count = 0usize;
+    for path in recent {
+        if let Some(index) = items
+            .iter()
+            .position(|item| item.path.to_string_lossy() == path.as_str())
+        {
+            if visible.contains(&index) && !pinned_set.contains(&index) {
+                count += 1;
+            }
+        }
+        if count == rust_shell_core::START_RECOMMENDED_COUNT {
+            break;
+        }
+    }
+    count
+}
+
+fn recent_apps_file() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(|root| rust_shell_core::paths::recent_apps_path(PathBuf::from(root)))
+}
+
+fn load_recent_apps() -> Vec<String> {
+    let Some(path) = recent_apps_file() else {
+        return Vec::new();
+    };
+    std::fs::read_to_string(path)
+        .map(|text| rust_shell_core::parse_recent_apps(&text))
+        .unwrap_or_default()
+}
+
+fn record_launch(path: &std::path::Path) {
+    let Some(file) = recent_apps_file() else {
+        return;
+    };
+    if let Some(parent) = file.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let current = load_recent_apps();
+    let next = rust_shell_core::record_recent_app(&current, &path.to_string_lossy());
+    let _ = std::fs::write(file, rust_shell_core::format_recent_apps(&next));
 }
 
 fn request_start_icons(state: &mut AppState) {

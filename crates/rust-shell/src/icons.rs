@@ -8,23 +8,29 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use windows::core::{Interface, PCWSTR};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, SIZE};
+use windows::Win32::Graphics::Gdi::{
+    CreateBitmap, DeleteObject, GetObjectW, BITMAP, HBITMAP, HGDIOBJ,
+};
 #[cfg(test)]
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ,
+    CreateCompatibleDC, DeleteDC, GetDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
     STGM_READ,
 };
+use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::UI::Shell::{
-    IShellLinkW, SHGetFileInfoW, ShellLink, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
-    SHGFI_SMALLICON, SLGP_RAWPATH,
+    ExtractIconExW, IShellItemImageFactory, IShellLinkW, SHCreateItemFromParsingName,
+    SHGetFileInfoW, ShellLink, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_SMALLICON,
+    SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SLR_NOUPDATE, SLR_NO_UI,
 };
-use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, PostMessageW, HICON};
 #[cfg(test)]
-use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+use windows::Win32::UI::WindowsAndMessaging::GetIconInfo;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateIconIndirect, DestroyIcon, PostMessageW, HICON, ICONINFO,
+};
 
 pub const WM_START_ICONS: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 7;
 
@@ -134,8 +140,153 @@ impl Drop for IconCache {
 }
 
 fn extract_icon(path: &Path, large: bool) -> Option<isize> {
-    let source = shortcut_target(path).unwrap_or_else(|| path.to_path_buf());
-    extract_file_icon(&source, large).or_else(|| extract_file_icon(path, large))
+    if is_shortcut_ext(path, "lnk") {
+        if let Some(target) = shortcut_target(path) {
+            if let Some(icon) =
+                extract_shell_image(&target, large).or_else(|| extract_file_icon(&target, large))
+            {
+                return Some(icon);
+            }
+        }
+        return extract_shortcut_icon_location(path, large);
+    }
+    if is_shortcut_ext(path, "url") {
+        return None;
+    }
+    extract_shell_image(path, large).or_else(|| extract_file_icon(path, large))
+}
+
+fn is_shortcut_ext(path: &Path, ext: &str) -> bool {
+    path.extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case(ext))
+}
+
+fn extract_shortcut_icon_location(path: &Path, large: bool) -> Option<isize> {
+    let (icon_path, index) = shortcut_icon_location(path)?;
+    if icon_path == path || is_shortcut_ext(&icon_path, "lnk") {
+        return None;
+    }
+    extract_indexed_icon(&icon_path, index, large)
+        .or_else(|| extract_shell_image(&icon_path, large))
+        .or_else(|| extract_file_icon(&icon_path, large))
+}
+
+fn shortcut_icon_location(path: &Path) -> Option<(PathBuf, i32)> {
+    unsafe {
+        let link = load_shortcut(path)?;
+        let mut buf = [0u16; 260];
+        let mut index = 0i32;
+        link.GetIconLocation(&mut buf, &mut index).ok()?;
+        let len = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+        if len == 0 {
+            return None;
+        }
+        let raw = String::from_utf16_lossy(&buf[..len]);
+        Some((expand_env_path(&raw), index))
+    }
+}
+
+fn expand_env_path(raw: &str) -> PathBuf {
+    let wide: Vec<u16> = raw.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut expanded = [0u16; 260];
+    let written = unsafe { ExpandEnvironmentStringsW(PCWSTR(wide.as_ptr()), Some(&mut expanded)) };
+    if written == 0 || written as usize > expanded.len() {
+        return PathBuf::from(raw);
+    }
+    let len = expanded
+        .iter()
+        .position(|c| *c == 0)
+        .unwrap_or(expanded.len());
+    PathBuf::from(String::from_utf16_lossy(&expanded[..len]))
+}
+
+fn extract_indexed_icon(path: &Path, index: i32, large: bool) -> Option<isize> {
+    let wide: Vec<u16> = path
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut icon = HICON::default();
+    let extracted = unsafe {
+        if large {
+            ExtractIconExW(PCWSTR(wide.as_ptr()), index, Some(&mut icon), None, 1)
+        } else {
+            ExtractIconExW(PCWSTR(wide.as_ptr()), index, None, Some(&mut icon), 1)
+        }
+    };
+    if extracted == 0 || icon.is_invalid() {
+        None
+    } else {
+        Some(icon.0 as isize)
+    }
+}
+
+fn load_shortcut(path: &Path) -> Option<IShellLinkW> {
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let persist: IPersistFile = link.cast().ok()?;
+        let wide: Vec<u16> = path
+            .to_string_lossy()
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        persist.Load(PCWSTR(wide.as_ptr()), STGM_READ).ok()?;
+        let _ = link.Resolve(HWND::default(), (SLR_NO_UI | SLR_NOUPDATE).0 as u32);
+        Some(link)
+    }
+}
+
+fn extract_shell_image(path: &Path, large: bool) -> Option<isize> {
+    let wide: Vec<u16> = path
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let factory: IShellItemImageFactory =
+            SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
+        let edge = if large { 48 } else { 16 };
+        let bitmap = factory
+            .GetImage(
+                SIZE { cx: edge, cy: edge },
+                SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK,
+            )
+            .ok()?;
+        icon_from_bitmap(bitmap)
+    }
+}
+
+fn icon_from_bitmap(color: HBITMAP) -> Option<isize> {
+    if color.is_invalid() {
+        return None;
+    }
+    unsafe {
+        let mut bitmap = BITMAP::default();
+        let got = GetObjectW(
+            HGDIOBJ(color.0),
+            std::mem::size_of::<BITMAP>() as i32,
+            Some(&mut bitmap as *mut _ as *mut _),
+        );
+        if got == 0 || bitmap.bmWidth <= 0 || bitmap.bmHeight <= 0 {
+            let _ = DeleteObject(HGDIOBJ(color.0));
+            return None;
+        }
+        let mask = CreateBitmap(bitmap.bmWidth, bitmap.bmHeight, 1, 1, None);
+        let info = ICONINFO {
+            fIcon: true.into(),
+            hbmMask: mask,
+            hbmColor: color,
+            ..Default::default()
+        };
+        let icon = CreateIconIndirect(&info).ok();
+        if !mask.is_invalid() {
+            let _ = DeleteObject(HGDIOBJ(mask.0));
+        }
+        let _ = DeleteObject(HGDIOBJ(color.0));
+        icon.filter(|handle| !handle.is_invalid())
+            .map(|handle| handle.0 as isize)
+    }
 }
 
 fn extract_file_icon(path: &Path, large: bool) -> Option<isize> {
@@ -167,30 +318,19 @@ fn extract_file_icon(path: &Path, large: bool) -> Option<isize> {
 }
 
 fn shortcut_target(path: &Path) -> Option<PathBuf> {
-    let is_lnk = path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"));
-    if !is_lnk {
+    if !is_shortcut_ext(path, "lnk") {
         return None;
     }
     unsafe {
-        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
-        let persist: IPersistFile = link.cast().ok()?;
-        let wide: Vec<u16> = path
-            .to_string_lossy()
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-        persist.Load(PCWSTR(wide.as_ptr()), STGM_READ).ok()?;
+        let link = load_shortcut(path)?;
         let mut buf = [0u16; 260];
-        link.GetPath(&mut buf, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)
-            .ok()?;
-        let len = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
-        if len == 0 {
-            return None;
+        if link.GetPath(&mut buf, std::ptr::null_mut(), 0).is_ok() {
+            let len = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+            if len > 0 {
+                return Some(PathBuf::from(String::from_utf16_lossy(&buf[..len])));
+            }
         }
-        Some(PathBuf::from(String::from_utf16_lossy(&buf[..len])))
+        None
     }
 }
 
@@ -232,6 +372,21 @@ impl IconBitmap {
             }
         }
         false
+    }
+
+    fn similar_to(&self, other: &Self) -> bool {
+        if self.width != other.width || self.height != other.height {
+            return false;
+        }
+        if self.pixels.len() != other.pixels.len() || self.pixels.is_empty() {
+            return false;
+        }
+        let mut delta = 0u64;
+        for (left, right) in self.pixels.iter().zip(other.pixels.iter()) {
+            delta += u64::from(left.abs_diff(*right));
+        }
+        let mean = delta / self.pixels.len() as u64;
+        mean <= 12
     }
 
     fn write_bmp(&self, path: &Path) -> std::io::Result<()> {
@@ -495,6 +650,10 @@ mod tests {
         destroy_icon(exe_handle);
         assert!(exe_bitmap.is_nonempty(), "notepad.exe icon was empty");
         dump_proof("notepad-exe.bmp", &exe_bitmap);
+        assert!(
+            bitmap.similar_to(&exe_bitmap),
+            "shortcut icon still differs from the target icon; a link overlay may remain"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

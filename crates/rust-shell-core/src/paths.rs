@@ -22,6 +22,13 @@ pub fn disable_marker_path(local_app_data: impl AsRef<Path>) -> PathBuf {
         .join(DISABLE_MARKER_NAME)
 }
 
+pub fn recent_apps_path(local_app_data: impl AsRef<Path>) -> PathBuf {
+    local_app_data
+        .as_ref()
+        .join("rust-shell")
+        .join("recent-apps.txt")
+}
+
 pub fn start_history_path(local_app_data: impl AsRef<Path>) -> PathBuf {
     local_app_data
         .as_ref()

@@ -855,7 +855,7 @@ mod tests {
             recommended_icon_left(scene.recommended[0], 96),
             pinned_icon_left(scene.pinned[0], 96)
         );
-        assert_eq!(scene.pinned[0].height(), 80);
+        assert_eq!(scene.pinned[0].height(), crate::tokens::START_TILE_HEIGHT);
         assert!(scene.pinned[0].top >= scene.search.bottom + 16);
         assert!(scene.recommended[0].top > scene.pinned.last().unwrap().bottom);
         assert!(scene.all_apps.bottom <= scene.pinned[0].top);
