@@ -334,6 +334,7 @@ pub fn taskbar_click(hwnd: HWND, x: i32, y: i32) {
     });
     match target {
         Some(HitTarget::Start) => toggle_start(),
+        Some(HitTarget::Search) => open_taskbar_search(),
         Some(HitTarget::Window(hwnd)) => activate_window(hwnd),
         Some(HitTarget::TrayApp(index)) => {
             crate::tray::forward(index, false, 0x0202);
@@ -388,6 +389,23 @@ fn toggle_start() {
     } else {
         let _ = open_start();
     }
+}
+
+fn open_taskbar_search() {
+    let open = STATE.with(|state| state.borrow().start != 0);
+    if !open {
+        let _ = open_start();
+        return;
+    }
+    STATE.with(|state| {
+        let edit = state.borrow().start_edit;
+        if edit != 0 {
+            unsafe {
+                let _ = SetFocus(Some(HWND(edit as *mut _)));
+            }
+        }
+        state.borrow_mut().start_focus = StartFocus::Search;
+    });
 }
 
 fn open_start() -> windows::core::Result<()> {

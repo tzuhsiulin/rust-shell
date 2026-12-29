@@ -2,9 +2,9 @@ use crate::start_menu::StartItem;
 use crate::theme::{rgb, Theme};
 use crate::window_list::TaskWindow;
 use rust_shell_core::{
-    active_pip, scale_px, split_start_browse, start_scene, taskbar_scene, wrap_tile_label, Rect,
+    running_pip, scale_px, split_start_browse, start_scene, taskbar_scene, wrap_tile_label, Rect,
     StartFocus, StartView, TaskbarLayout, START_GLYPH_STROKE, START_TILE_ICON, TASKBAR_ICON,
-    TYPE_BODY, TYPE_CAPTION, TYPE_JUMP,
+    TASKBAR_START_MARK, TYPE_BODY, TYPE_CAPTION, TYPE_JUMP,
 };
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
@@ -154,6 +154,20 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
         paint_start_mark(hdc, start, paint.theme.accent, paint.layout.dpi);
         hits.push((start, HitTarget::Start));
 
+        let search = to_win(scene.search);
+        let search_fill = if paint.pressed == Some(HitTarget::Search) {
+            paint.theme.pressed
+        } else if paint.hover == Some(HitTarget::Search) {
+            paint.theme.hover
+        } else {
+            paint.theme.background
+        };
+        if search_fill != paint.theme.background {
+            fill_round(hdc, &search, search_fill, paint.layout.dpi);
+        }
+        draw_search_glyph(hdc, search, paint.theme.foreground, paint.layout.dpi);
+        hits.push((search, HitTarget::Search));
+
         for (window, slot) in paint.windows.iter().zip(scene.windows.iter()) {
             let button = to_win(*slot);
             let hovered = paint.hover == Some(HitTarget::Window(window.hwnd));
@@ -173,15 +187,17 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
                 );
             }
             paint_task_icon(hdc, paint, window, button);
-            if window.active {
-                fill_round_radius(
-                    hdc,
-                    &to_win(active_pip(*slot, paint.layout.dpi)),
-                    paint.theme.accent,
-                    paint.layout.dpi,
-                    2,
-                );
-            }
+            fill_round_radius(
+                hdc,
+                &to_win(running_pip(*slot, paint.layout.dpi, window.active)),
+                if window.active {
+                    paint.theme.accent
+                } else {
+                    paint.theme.subtle
+                },
+                paint.layout.dpi,
+                2,
+            );
             hits.push((button, HitTarget::Window(window.hwnd)));
         }
 
@@ -892,9 +908,9 @@ fn paint_item_icon_ex(
 }
 
 fn paint_start_mark(hdc: HDC, start: RECT, color: u32, dpi: u32) {
-    let size = scale_px(6, dpi);
-    let gap = scale_px(2, dpi);
-    let block = size * 2 + gap;
+    let block = scale_px(TASKBAR_START_MARK, dpi);
+    let gap = scale_px(4, dpi);
+    let size = (block - gap) / 2;
     let left = start.left + (start.right - start.left - block) / 2;
     let top = start.top + (start.bottom - start.top - block) / 2;
     for row in 0..2 {

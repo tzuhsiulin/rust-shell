@@ -32,6 +32,7 @@ fn main() {
     println!("  \"hover\": {},", palette.hover);
     println!("  \"subtle\": {},", palette.subtle);
     print_rect("start", scene.start);
+    print_rect("search", scene.search);
     print_rect("clock", scene.clock);
     println!("  \"windows\": [");
     for (index, rect) in scene.windows.iter().enumerate() {

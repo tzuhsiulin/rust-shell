@@ -152,7 +152,7 @@ try {
     foreach ($procWindow in @(Get-Process | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle })) {
         if ($procWindow.ProcessName -notin @('rust-shell', 'powershell', 'pwsh')) { $windows++ }
     }
-    $group = $button
+    $group = $button + $gap + $button
     for ($i = 0; $i -lt $windows; $i++) { $group += $gap + $button }
     $startLeft = [Math]::Max(12, [int](($width - $group) / 2))
     $clickX = $startLeft + [int]($button / 2)

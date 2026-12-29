@@ -58,6 +58,8 @@ public static class TaskbarShotNative {
     public static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
     [DllImport("user32.dll")]
     public static extern bool SetCursorPos(int X, int Y);
+    [DllImport("user32.dll")]
+    public static extern uint GetDpiForWindow(IntPtr hWnd);
 }
 "@
 
@@ -147,7 +149,19 @@ function Capture-TaskbarDesktop([string]$Theme, [int]$Dpi, [string]$Scale) {
         $client = New-Object 'TaskbarShotNative+RECT'
         [void][TaskbarShotNative]::GetClientRect($taskbar, [ref]$client)
         $hoverX = if ($Prefix -eq 'after') {
-            [int](($client.Right - $client.Left) / 2)
+            $dpi = [TaskbarShotNative]::GetDpiForWindow($taskbar)
+            if ($dpi -eq 0) { $dpi = 96 }
+            $button = [int][Math]::Round(40 * $dpi / 96.0)
+            $gap = [int][Math]::Round(8 * $dpi / 96.0)
+            $width = $client.Right - $client.Left
+            $windows = 0
+            foreach ($procWindow in @(Get-Process | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle })) {
+                if ($procWindow.ProcessName -notin @('rust-shell', 'powershell', 'pwsh')) { $windows++ }
+            }
+            $group = $button + $gap + $button
+            for ($i = 0; $i -lt $windows; $i++) { $group += $gap + $button }
+            $startLeft = [Math]::Max(12, [int](($width - $group) / 2))
+            $startLeft + $button + $gap + [int]($button / 2)
         } else {
             [Math]::Min(160, [Math]::Max(96, [int](($client.Right - $client.Left) / 5)))
         }

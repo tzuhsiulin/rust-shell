@@ -2,7 +2,8 @@
 
 use crate::layout::{scale_px, TaskbarLayout};
 use crate::tokens::{
-    ACTIVE_PIP_HEIGHT, ACTIVE_PIP_WIDTH, TASKBAR_BUTTON, TASKBAR_CLOCK_PAD, TASKBAR_CLOCK_WIDTH,
+    ACTIVE_PIP_HEIGHT, ACTIVE_PIP_WIDTH, RUNNING_PIP_WIDTH, TASKBAR_BUTTON, TASKBAR_CLOCK_PAD,
+    TASKBAR_CLOCK_WIDTH,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +27,7 @@ impl Rect {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskbarScene {
     pub start: Rect,
+    pub search: Rect,
     pub windows: Vec<Rect>,
     pub clock: Rect,
     pub tray: Vec<Rect>,
@@ -182,7 +184,7 @@ pub fn taskbar_scene(
         clock.left - layout.gap
     };
     let mut visible = 0usize;
-    let mut group_w = button;
+    let mut group_w = button + layout.gap + button;
     for title in titles {
         let next = group_w + layout.gap + taskbar_button_width(title, dpi);
         if layout.padding + next > windows_right {
@@ -204,8 +206,14 @@ pub fn taskbar_scene(
         right: group_left + button,
         bottom: y + layout.button,
     };
+    let search = Rect {
+        left: start.right + layout.gap,
+        top: y,
+        right: start.right + layout.gap + button,
+        bottom: y + layout.button,
+    };
     let mut windows = Vec::new();
-    let mut x = start.right + layout.gap;
+    let mut x = search.right + layout.gap;
     for title in titles.iter().take(visible) {
         let button_w = taskbar_button_width(title, dpi);
         windows.push(Rect {
@@ -218,6 +226,7 @@ pub fn taskbar_scene(
     }
     TaskbarScene {
         start,
+        search,
         overflow: titles.len().saturating_sub(windows.len()),
         windows,
         clock,
@@ -746,7 +755,18 @@ pub fn start_scene(width: i32, height: i32, dpi: u32, view: StartView) -> StartS
 }
 
 pub fn active_pip(button: Rect, dpi: u32) -> Rect {
-    let width = scale_px(ACTIVE_PIP_WIDTH, dpi);
+    running_pip(button, dpi, true)
+}
+
+pub fn running_pip(button: Rect, dpi: u32, active: bool) -> Rect {
+    let width = scale_px(
+        if active {
+            ACTIVE_PIP_WIDTH
+        } else {
+            RUNNING_PIP_WIDTH
+        },
+        dpi,
+    );
     let height = scale_px(ACTIVE_PIP_HEIGHT, dpi).max(2);
     let icon_center = (button.left + button.right) / 2;
     let left = icon_center - width / 2;
@@ -771,9 +791,11 @@ mod tests {
         assert!(scene.tray.is_empty());
         assert_eq!(scene.tray_overflow.width(), 0);
         assert_eq!(scene.start.width(), 40);
+        assert_eq!(scene.search.width(), 40);
+        assert_eq!(scene.search.left, scene.start.right + 8);
         assert_eq!(scene.windows[0].width(), 40);
         assert_eq!(scene.windows[1].width(), 40);
-        assert!(scene.windows[0].left >= scene.start.right + 8);
+        assert_eq!(scene.windows[0].left, scene.search.right + 8);
         assert!(scene.windows[1].right + 8 <= scene.clock.left);
         assert_eq!(scene.windows[1].left - scene.windows[0].right, 8);
         let group_left = scene.start.left;
@@ -833,6 +855,10 @@ mod tests {
         assert_eq!(pip.width(), 16);
         let icon_center = (button.left + button.right) / 2;
         assert_eq!(pip.left + pip.right, icon_center * 2);
+        let running = running_pip(button, 96, false);
+        assert_eq!(running.width(), 8);
+        assert_eq!(running.left + running.right, icon_center * 2);
+        assert_eq!(running.bottom, pip.bottom);
     }
 
     #[test]

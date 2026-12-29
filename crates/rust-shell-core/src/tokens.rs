@@ -44,7 +44,9 @@ pub const TASKBAR_CLOCK_PAD: i32 = 12;
 pub const TASKBAR_ICON: i32 = 24;
 pub const START_GLYPH_STROKE: i32 = 2;
 pub const ACTIVE_PIP_WIDTH: i32 = 16;
+pub const RUNNING_PIP_WIDTH: i32 = 8;
 pub const ACTIVE_PIP_HEIGHT: i32 = 3;
+pub const TASKBAR_START_MARK: i32 = 24;
 
 /// COLORREF-style 0x00BBGGRR colors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,6 +178,9 @@ mod tests {
             TASKBAR_CLOCK_WIDTH,
             TASKBAR_CLOCK_PAD,
             TASKBAR_ICON,
+            TASKBAR_START_MARK,
+            ACTIVE_PIP_WIDTH,
+            RUNNING_PIP_WIDTH,
             START_WIDTH,
             START_HEIGHT,
             START_TILE,

@@ -166,9 +166,9 @@ def render_bar(scene: dict, titles: list[str], hover: str | None, image: Image.I
     start = scene["start"]
     if hover == "start":
         rounded(draw, start, colorref(scene["hover"]), radius)
-    mark = max(5, int(6 * scale))
-    gap = max(2, int(2 * scale))
-    block = mark * 2 + gap
+    block = max(16, int(24 * scale))
+    gap = max(2, int(4 * scale))
+    mark = (block - gap) // 2
     left = start["left"] + (start["right"] - start["left"] - block) / 2
     top = start["top"] + (start["bottom"] - start["top"] - block) / 2
     accent = colorref(scene["accent"])
@@ -177,23 +177,43 @@ def render_bar(scene: dict, titles: list[str], hover: str | None, image: Image.I
             x = left + col * (mark + gap)
             y = top + row * (mark + gap)
             draw.rounded_rectangle([x, y, x + mark, y + mark], radius=1, fill=accent)
+    search = scene.get("search")
+    if search:
+        if hover == "search":
+            rounded(draw, search, colorref(scene["hover"]), radius)
+        cx = (search["left"] + search["right"]) / 2 - scale
+        cy = (search["top"] + search["bottom"]) / 2 - scale
+        radius_s = max(6, int(7 * scale))
+        stroke = max(2, int(2 * scale))
+        draw.ellipse(
+            [cx - radius_s, cy - radius_s, cx + radius_s, cy + radius_s],
+            outline=colorref(scene["foreground"]),
+            width=stroke,
+        )
+        draw.line(
+            [(cx + radius_s - stroke, cy + radius_s - stroke), (cx + radius_s + 4 * scale, cy + radius_s + 4 * scale)],
+            fill=colorref(scene["foreground"]),
+            width=stroke,
+        )
     for index, rect in enumerate(scene["windows"]):
         title = titles[index] if index < len(titles) else f"Window {index + 1}"
         hovered = hover == f"window-{index}"
         active = index == 0
         if hovered or active:
             rounded(draw, rect, colorref(scene["hover"] if hovered else scene["muted"]), radius)
-        icon = max(16, int(20 * scale))
-        ix = rect["left"] + int(8 * scale)
+        icon = max(16, int(24 * scale))
+        ix = rect["left"] + (rect["right"] - rect["left"] - icon) / 2
         iy = (rect["top"] + rect["bottom"] - icon) / 2
         draw.rounded_rectangle([ix, iy, ix + icon, iy + icon], radius=3, fill=colorref(scene["muted"]))
         draw.text((ix + icon / 2, iy + icon / 2), title[0], fill=colorref(scene["foreground"]), font=caption, anchor="mm")
-        draw.text(
-            (rect["left"] + int(32 * scale), (rect["top"] + rect["bottom"]) / 2),
-            title,
-            fill=colorref(scene["foreground"]),
-            font=body,
-            anchor="lm",
+        pip_w = max(8, int((16 if active else 8) * scale))
+        pip_h = max(2, int(3 * scale))
+        pip_left = (rect["left"] + rect["right"] - pip_w) / 2
+        pip_bottom = rect["bottom"] - max(2, int(3 * scale))
+        draw.rounded_rectangle(
+            [pip_left, pip_bottom - pip_h, pip_left + pip_w, pip_bottom],
+            radius=1,
+            fill=accent if active else subtle,
         )
     overflow = scene.get("tray_overflow")
     if overflow:
