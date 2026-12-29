@@ -39,6 +39,17 @@ public static class StartDismissNative {
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
     [DllImport("user32.dll")]
+    public static extern bool GetClientRect(IntPtr hWnd, ref RECT lpRect);
+    [DllImport("user32.dll")]
+    public static extern uint GetDpiForWindow(IntPtr hWnd);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+    [DllImport("user32.dll")]
     public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
     [DllImport("kernel32.dll")]
     public static extern uint GetCurrentThreadId();
@@ -129,7 +140,24 @@ try {
     }
 
     $start = Open-Start $taskbar
-    $lparam = [IntPtr]((24 -shl 16) -bor 36)
+    $client = New-Object 'StartDismissNative+RECT'
+    [void][StartDismissNative]::GetClientRect($taskbar, [ref]$client)
+    $dpi = [StartDismissNative]::GetDpiForWindow($taskbar)
+    if ($dpi -eq 0) { $dpi = 96 }
+    $button = [int][Math]::Round(40 * $dpi / 96.0)
+    $gap = [int][Math]::Round(8 * $dpi / 96.0)
+    $width = $client.Right - $client.Left
+    $height = $client.Bottom - $client.Top
+    $windows = 0
+    foreach ($procWindow in @(Get-Process | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle })) {
+        if ($procWindow.ProcessName -notin @('rust-shell', 'powershell', 'pwsh')) { $windows++ }
+    }
+    $group = $button
+    for ($i = 0; $i -lt $windows; $i++) { $group += $gap + $button }
+    $startLeft = [Math]::Max(12, [int](($width - $group) / 2))
+    $clickX = $startLeft + [int]($button / 2)
+    $clickY = [int]($height / 2)
+    $lparam = [IntPtr](($clickY -shl 16) -bor $clickX)
     [void][StartDismissNative]::SendMessage($taskbar, 0x0201, [IntPtr]1, $lparam)
     [void][StartDismissNative]::SendMessage($taskbar, 0x0202, [IntPtr]::Zero, $lparam)
     $toggleClosed = Wait-StartClosed 3

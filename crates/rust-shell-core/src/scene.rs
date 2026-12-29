@@ -2,8 +2,7 @@
 
 use crate::layout::{scale_px, TaskbarLayout};
 use crate::tokens::{
-    ACTIVE_PIP_HEIGHT, ACTIVE_PIP_WIDTH, TASKBAR_CLOCK_PAD, TASKBAR_CLOCK_WIDTH, TASKBAR_ICON,
-    TASKBAR_START_WIDTH, TASKBAR_WINDOW_MAX, TASKBAR_WINDOW_MIN,
+    ACTIVE_PIP_HEIGHT, ACTIVE_PIP_WIDTH, TASKBAR_BUTTON, TASKBAR_CLOCK_PAD, TASKBAR_CLOCK_WIDTH,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,13 +70,20 @@ impl TraySpec {
     }
 }
 
-pub fn taskbar_button_width(title: &str, dpi: u32) -> i32 {
-    let mut width = 8 + TASKBAR_ICON + 8;
-    for ch in title.chars() {
-        width += if ch.is_ascii() { 8 } else { 14 };
+pub fn taskbar_button_width(_title: &str, dpi: u32) -> i32 {
+    scale_px(TASKBAR_BUTTON, dpi)
+}
+
+pub fn start_popup_left(taskbar_width: i32, start: Rect, popup_width: i32, pad: i32) -> i32 {
+    let center = (start.left + start.right) / 2;
+    let mut left = center - popup_width / 2;
+    if left < pad {
+        left = pad;
     }
-    width += 8;
-    scale_px(width.clamp(TASKBAR_WINDOW_MIN, TASKBAR_WINDOW_MAX), dpi)
+    if left + popup_width > taskbar_width - pad {
+        left = (taskbar_width - pad - popup_width).max(pad);
+    }
+    left
 }
 
 pub fn taskbar_scene(
@@ -89,12 +95,7 @@ pub fn taskbar_scene(
 ) -> TaskbarScene {
     let layout = TaskbarLayout::for_dpi(dpi);
     let y = (height - layout.button) / 2;
-    let start = Rect {
-        left: layout.padding,
-        top: y,
-        right: layout.padding + scale_px(TASKBAR_START_WIDTH, dpi),
-        bottom: y + layout.button,
-    };
+    let button = layout.button;
     let clock_pad = scale_px(TASKBAR_CLOCK_PAD, dpi);
     let clock = Rect {
         left: width - clock_pad - scale_px(TASKBAR_CLOCK_WIDTH, dpi),
@@ -126,7 +127,7 @@ pub fn taskbar_scene(
         let pill_w = pad * 2 + tray.system as i32 * icon + (tray.system as i32 - 1).max(0) * gap;
         let pill_h = scale_px(32, dpi);
         tray_left -= pill_w;
-        if tray_left >= start.right + layout.gap {
+        if tray_left >= layout.padding {
             system_pill = Rect {
                 left: tray_left,
                 top: y + (layout.button - pill_h) / 2,
@@ -148,7 +149,7 @@ pub fn taskbar_scene(
     }
     for _ in 0..tray.apps {
         tray_left -= tray_size;
-        if tray_left < start.right + layout.gap {
+        if tray_left < layout.padding {
             break;
         }
         tray_slots.push(Rect {
@@ -162,7 +163,7 @@ pub fn taskbar_scene(
     tray_slots.reverse();
     if tray.overflow {
         tray_left -= tray_size;
-        if tray_left >= start.right + layout.gap {
+        if tray_left >= layout.padding {
             tray_overflow = Rect {
                 left: tray_left,
                 top: y + (layout.button - tray_size) / 2,
@@ -180,13 +181,33 @@ pub fn taskbar_scene(
     } else {
         clock.left - layout.gap
     };
-    let mut windows = Vec::new();
-    let mut x = start.right + layout.gap;
+    let mut visible = 0usize;
+    let mut group_w = button;
     for title in titles {
-        let button_w = taskbar_button_width(title, dpi);
-        if x + button_w + layout.gap > windows_right {
+        let next = group_w + layout.gap + taskbar_button_width(title, dpi);
+        if layout.padding + next > windows_right {
             break;
         }
+        group_w = next;
+        visible += 1;
+    }
+    let mut group_left = (width - group_w) / 2;
+    if group_left + group_w > windows_right {
+        group_left = windows_right - group_w;
+    }
+    if group_left < layout.padding {
+        group_left = layout.padding;
+    }
+    let start = Rect {
+        left: group_left,
+        top: y,
+        right: group_left + button,
+        bottom: y + layout.button,
+    };
+    let mut windows = Vec::new();
+    let mut x = start.right + layout.gap;
+    for title in titles.iter().take(visible) {
+        let button_w = taskbar_button_width(title, dpi);
         windows.push(Rect {
             left: x,
             top: y,
@@ -727,8 +748,7 @@ pub fn start_scene(width: i32, height: i32, dpi: u32, view: StartView) -> StartS
 pub fn active_pip(button: Rect, dpi: u32) -> Rect {
     let width = scale_px(ACTIVE_PIP_WIDTH, dpi);
     let height = scale_px(ACTIVE_PIP_HEIGHT, dpi).max(2);
-    let icon = scale_px(TASKBAR_ICON, dpi);
-    let icon_center = button.left + scale_px(8, dpi) + icon / 2;
+    let icon_center = (button.left + button.right) / 2;
     let left = icon_center - width / 2;
     Rect {
         left,
@@ -745,17 +765,31 @@ mod tests {
     #[test]
     fn start_and_clock_sit_on_the_padding_grid() {
         let scene = taskbar_scene(1920, 48, 96, &["記事本", "設定"], TraySpec::default());
-        assert_eq!(scene.start.left, 12);
         assert_eq!(scene.clock.right, 1920 - 12);
         assert_eq!(1920 - scene.clock.right, 12);
         assert_eq!(scene.windows.len(), 2);
         assert!(scene.tray.is_empty());
         assert_eq!(scene.tray_overflow.width(), 0);
+        assert_eq!(scene.start.width(), 40);
+        assert_eq!(scene.windows[0].width(), 40);
+        assert_eq!(scene.windows[1].width(), 40);
         assert!(scene.windows[0].left >= scene.start.right + 8);
         assert!(scene.windows[1].right + 8 <= scene.clock.left);
         assert_eq!(scene.windows[1].left - scene.windows[0].right, 8);
-        assert!(scene.windows[0].width() < scene.windows[1].width() + 40);
-        assert_ne!(scene.windows[0].width(), 128);
+        let group_left = scene.start.left;
+        let group_right = scene.windows[1].right;
+        assert_eq!(group_left + group_right, 1920);
+        assert!(scene.start.left > 12);
+    }
+
+    #[test]
+    fn start_popup_centers_on_the_start_button() {
+        let scene = taskbar_scene(1920, 48, 96, &["記事本"], TraySpec::default());
+        let left = start_popup_left(1920, scene.start, 480, 12);
+        let start_center = (scene.start.left + scene.start.right) / 2;
+        assert_eq!(left + 240, start_center);
+        assert!(left >= 12);
+        assert!(left + 480 <= 1920 - 12);
     }
 
     #[test]
@@ -783,7 +817,8 @@ mod tests {
         assert!(scene.tray[1].right + 8 <= scene.clock.left);
         assert_eq!(scene.windows[1].left - scene.windows[0].right, 8);
         assert_eq!(scene.windows[2].left - scene.windows[1].right, 8);
-        assert!(scene.windows[1].width() < scene.windows[2].width());
+        assert_eq!(scene.windows[1].width(), scene.windows[2].width());
+        assert_eq!(scene.windows[0].width(), 40);
     }
 
     #[test]
@@ -791,12 +826,12 @@ mod tests {
         let button = Rect {
             left: 100,
             top: 4,
-            right: 228,
+            right: 140,
             bottom: 44,
         };
         let pip = active_pip(button, 96);
         assert_eq!(pip.width(), 16);
-        let icon_center = button.left + 8 + 10;
+        let icon_center = (button.left + button.right) / 2;
         assert_eq!(pip.left + pip.right, icon_center * 2);
     }
 

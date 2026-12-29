@@ -14,7 +14,7 @@ guard 用子程序結束狀態與 `Local\rust-shell-single` mutex 判斷存活�
 
 外觀保持乾淨、留白足夠、顏色克制。半透明材質只放在功能層：工作列用接近 Mica 的系統背景，開始功能表用 Acrylic。桌面是內容層，保持不透明。
 
-圓角依 Windows 11 規範：頂層視窗 8px，按鈕與列 4px。DWM 負責頂層圓角。搜尋與電源圖示用向量路徑畫，不依賴 Segoe Fluent Icons 字型。開始功能表高度跟內容走，上限 640。所有應用程式是獨立的 A-Z 捲動頁。工作列按鈕依標題寬度排列，時鐘距右緣 12px，並用本機時區與 `yyyy/MM/dd`。
+圓角依 Windows 11 規範：頂層視窗 8px，按鈕與列 4px。DWM 負責頂層圓角。搜尋與電源圖示用向量路徑畫，不依賴 Segoe Fluent Icons 字型。開始功能表高度跟內容走，上限 640。所有應用程式是獨立的 A-Z 捲動頁。工作列把開始按鈕與圖示按鈕排成置中群組，不顯示視窗標題。時鐘距右緣 12px，並用本機時區與 `yyyy/MM/dd`。
 
 繪圖效果走 `Windows.UI.Composition`，不走 DirectComposition。效果可關，並有 reduced-motion。完整的模糊、dock 放大、hover glow 仍是 stub，但呼叫點已在 `EffectsLayer` 後面。
 

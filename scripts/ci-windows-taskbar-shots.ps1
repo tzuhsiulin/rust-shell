@@ -146,7 +146,11 @@ function Capture-TaskbarDesktop([string]$Theme, [int]$Dpi, [string]$Scale) {
 
         $client = New-Object 'TaskbarShotNative+RECT'
         [void][TaskbarShotNative]::GetClientRect($taskbar, [ref]$client)
-        $hoverX = [Math]::Min(160, [Math]::Max(96, [int](($client.Right - $client.Left) / 5)))
+        $hoverX = if ($Prefix -eq 'after') {
+            [int](($client.Right - $client.Left) / 2)
+        } else {
+            [Math]::Min(160, [Math]::Max(96, [int](($client.Right - $client.Left) / 5)))
+        }
         $hoverY = [Math]::Max(1, [int](($client.Bottom - $client.Top) / 2))
         $lparam = [IntPtr](($hoverY -shl 16) -bor ($hoverX -band 0xFFFF))
         $screen = New-Object 'TaskbarShotNative+POINT'

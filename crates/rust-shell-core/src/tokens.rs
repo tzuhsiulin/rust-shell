@@ -39,12 +39,9 @@ pub const JUMP_KEY_HEIGHT: i32 = 40;
 /// Taskbar metrics at 96 DPI.
 pub const TASKBAR_HEIGHT: i32 = 48;
 pub const TASKBAR_BUTTON: i32 = 40;
-pub const TASKBAR_START_WIDTH: i32 = 72;
-pub const TASKBAR_WINDOW_MIN: i32 = 72;
-pub const TASKBAR_WINDOW_MAX: i32 = 168;
 pub const TASKBAR_CLOCK_WIDTH: i32 = 96;
 pub const TASKBAR_CLOCK_PAD: i32 = 12;
-pub const TASKBAR_ICON: i32 = 20;
+pub const TASKBAR_ICON: i32 = 24;
 pub const START_GLYPH_STROKE: i32 = 2;
 pub const ACTIVE_PIP_WIDTH: i32 = 16;
 pub const ACTIVE_PIP_HEIGHT: i32 = 3;
@@ -176,8 +173,6 @@ mod tests {
             SPACE_4,
             TASKBAR_HEIGHT,
             TASKBAR_BUTTON,
-            TASKBAR_WINDOW_MIN,
-            TASKBAR_WINDOW_MAX,
             TASKBAR_CLOCK_WIDTH,
             TASKBAR_CLOCK_PAD,
             TASKBAR_ICON,

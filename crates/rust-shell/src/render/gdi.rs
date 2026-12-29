@@ -3,8 +3,8 @@ use crate::theme::{rgb, Theme};
 use crate::window_list::TaskWindow;
 use rust_shell_core::{
     active_pip, scale_px, split_start_browse, start_scene, taskbar_scene, wrap_tile_label, Rect,
-    StartFocus, StartView, TaskbarLayout, START_GLYPH_STROKE, START_TILE_ICON, TYPE_BODY,
-    TYPE_CAPTION, TYPE_JUMP,
+    StartFocus, StartView, TaskbarLayout, START_GLYPH_STROKE, START_TILE_ICON, TASKBAR_ICON,
+    TYPE_BODY, TYPE_CAPTION, TYPE_JUMP,
 };
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
@@ -173,10 +173,6 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
                 );
             }
             paint_task_icon(hdc, paint, window, button);
-            let mut label = button;
-            label.left += scale_px(32, paint.layout.dpi);
-            label.right -= scale_px(8, paint.layout.dpi);
-            draw_label(hdc, label, &window.title, false);
             if window.active {
                 fill_round_radius(
                     hdc,
@@ -915,8 +911,8 @@ fn paint_start_mark(hdc: HDC, start: RECT, color: u32, dpi: u32) {
 }
 
 fn paint_task_icon(hdc: HDC, paint: &TaskbarPaint<'_>, window: &TaskWindow, button: RECT) {
-    let size = scale_px(20, paint.layout.dpi);
-    let left = button.left + scale_px(8, paint.layout.dpi);
+    let size = scale_px(TASKBAR_ICON, paint.layout.dpi);
+    let left = button.left + (button.right - button.left - size) / 2;
     let top = button.top + (button.bottom - button.top - size) / 2;
     if let Some(handle) = (paint.icon_for)(&window.exe) {
         unsafe {

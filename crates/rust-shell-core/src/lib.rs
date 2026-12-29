@@ -39,9 +39,9 @@ pub use paths::{guard_log_dir, install_dir, DISABLE_MARKER_NAME};
 pub use perf::{COLD_START_BUDGET_MS, FILTER_10K_BUDGET_US, IDLE_WORKING_SET_BUDGET};
 pub use recent::{format_recent_apps, parse_recent_apps, record_recent_app, RECENT_APP_LIMIT};
 pub use scene::{
-    active_pip, pinned_icon_left, recommended_icon_left, start_popup_height, start_scene,
-    taskbar_button_width, taskbar_scene, tray_overflow_panel, Rect, StartScene, StartView,
-    TaskbarScene, TraySpec, TRAY_SYSTEM_ICON, TRAY_SYSTEM_ICONS, TRAY_VISIBLE_APPS,
+    active_pip, pinned_icon_left, recommended_icon_left, start_popup_height, start_popup_left,
+    start_scene, taskbar_button_width, taskbar_scene, tray_overflow_panel, Rect, StartScene,
+    StartView, TaskbarScene, TraySpec, TRAY_SYSTEM_ICON, TRAY_SYSTEM_ICONS, TRAY_VISIBLE_APPS,
 };
 pub use shell_events::{shell_hook_needs_window_refresh, win_event_needs_window_refresh};
 pub use start_menu::{
@@ -52,7 +52,7 @@ pub use tokens::contrast_ratio;
 pub use tokens::{
     Palette, JUMP_KEY_HEIGHT, RADIUS_CONTROL, RADIUS_OVERLAY, START_GLYPH_STROKE, START_HEIGHT,
     START_PINNED_COUNT, START_RECOMMENDED_COUNT, START_TILE_HEIGHT, START_TILE_ICON, START_WIDTH,
-    TYPE_BODY, TYPE_CAPTION, TYPE_JUMP, TYPE_SUBTITLE,
+    TASKBAR_ICON, TYPE_BODY, TYPE_CAPTION, TYPE_JUMP, TYPE_SUBTITLE,
 };
 pub use tray_notify::{
     parse_tray_copydata, TrayNotify, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,

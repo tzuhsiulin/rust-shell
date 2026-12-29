@@ -14,7 +14,8 @@ use crate::window_list::{activate_window, enumerate_task_windows, TaskWindow};
 use rust_shell_core::{
     all_apps_rows, filter_start_indices, jump_key_enabled, jump_keys, next_enabled_jump_key,
     scale_px, sort_all_apps_indices, sort_start_indices, split_start_browse, start_popup_height,
-    start_scene, AllAppsRow, EffectsLayer, StartFocus, StartView, TaskbarLayout, START_WIDTH,
+    start_popup_left, start_scene, taskbar_scene, AllAppsRow, EffectsLayer, StartFocus, StartView,
+    TaskbarLayout, TraySpec, START_WIDTH,
 };
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -403,15 +404,14 @@ fn open_start() -> windows::core::Result<()> {
         let (pinned, _, _) = split_start_browse(visible.len(), false);
         let recommended = recent_recommended_count(&items, &visible, pinned);
         let height = start_popup_height(dpi, pinned, recommended, 0, false);
-        let mut rect = RECT::default();
-        let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(taskbar, &mut rect);
+        let (popup_left, popup_top) = start_popup_origin(taskbar, dpi, width, height);
         let hwnd = CreateWindowExW(
             start_ex_style(),
             START_CLASS,
             w!("rust-shell start"),
             WS_POPUP,
-            rect.left + scale_px(12, dpi),
-            rect.top - height - scale_px(8, dpi),
+            popup_left,
+            popup_top,
             width,
             height,
             None,
@@ -590,6 +590,40 @@ fn paint_search_placeholder(hwnd: HWND) {
     }
 }
 
+fn start_popup_origin(taskbar: HWND, dpi: u32, width: i32, height: i32) -> (i32, i32) {
+    let titles: Vec<String> = STATE.with(|state| {
+        state
+            .borrow()
+            .windows
+            .iter()
+            .map(|window| window.title.clone())
+            .collect()
+    });
+    let title_refs: Vec<&str> = titles.iter().map(String::as_str).collect();
+    let mut client = RECT::default();
+    let mut window = RECT::default();
+    unsafe {
+        let _ = GetClientRect(taskbar, &mut client);
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(taskbar, &mut window);
+    }
+    let scene = taskbar_scene(
+        client.right - client.left,
+        client.bottom - client.top,
+        dpi,
+        &title_refs,
+        TraySpec::live(crate::tray::icons().len()),
+    );
+    let left = window.left
+        + start_popup_left(
+            client.right - client.left,
+            scene.start,
+            width,
+            scale_px(12, dpi),
+        );
+    let top = window.top - height - scale_px(8, dpi);
+    (left, top)
+}
+
 fn resize_start_popup(state: &AppState) {
     if state.start == 0 || state.taskbar == 0 {
         return;
@@ -607,13 +641,12 @@ fn resize_start_popup(state: &AppState) {
     let width = scale_px(START_WIDTH, dpi);
     let height = start_popup_height(dpi, pinned, recommended, list, state.all_apps || searching);
     unsafe {
-        let mut rect = RECT::default();
-        let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(taskbar, &mut rect);
+        let (popup_left, popup_top) = start_popup_origin(taskbar, dpi, width, height);
         let _ = SetWindowPos(
             hwnd,
             None,
-            rect.left + scale_px(12, dpi),
-            rect.top - height - scale_px(8, dpi),
+            popup_left,
+            popup_top,
             width,
             height,
             SET_WINDOW_POS_FLAGS(SWP_NOZORDER.0),
