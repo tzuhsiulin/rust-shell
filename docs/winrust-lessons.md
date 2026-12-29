@@ -36,7 +36,7 @@
 | --- | --- | --- | --- | --- |
 | [#1134](https://github.com/HuhDept/WinRust/issues/1134) | 中文輸入看不到候選詞 | 與 #1120 同一組 IME 規則 | 與 #1120 同一輪 VM 輸入檢查 | pending-vm |
 | [#1744](https://github.com/HuhDept/WinRust/issues/1744) | 開始功能表搜尋框無法輸入 | 開始功能表用可取得焦點的 `EDIT` 子視窗做搜尋，方向鍵在清單與電源動作間移動 | `start_menu` 搜尋與焦點測試。VM 打開開始功能表後輸入注音或英文 | host 通過。vm pending |
-| [#3860](https://github.com/HuhDept/WinRust/issues/3860) | 開始功能表圖示要好幾秒才出現 | MVP 先顯示捷徑名稱，不在 UI 執行緒同步抓圖示 | VM 打開開始功能表，名稱應立即出現 | pending-vm |
+| [#3860](https://github.com/HuhDept/WinRust/issues/3860) | 開始功能表圖示要好幾秒才出現 | 先畫名稱與字母徽章。`SHGetFileInfo` 在背景執行緒抓圖示，快取後再重畫 | VM 打開開始功能表，名稱應立即出現，圖示隨後補上 | pending-vm |
 | [#3893](https://github.com/HuhDept/WinRust/issues/3893) | rs-shell 用 sleep 輪詢 | guard 以 `Child::wait` 等待程序結束。工作列用 `RegisterShellHookWindow` 與 `SetWinEventHook` 重建清單，時鐘用 30 秒 timer，不再每秒重掃視窗 | `shell_events` 單元測試。閱讀 `crates/rust-shell/src/taskbar.rs` | host |
 | [#4237](https://github.com/HuhDept/WinRust/issues/4237) | 閒置後桌面變黑 | 桌面視窗保持可見並畫不透明內容層 | VM 登入後截圖，確認不是黑畫面 | pending-vm |
 | [#4604](https://github.com/HuhDept/WinRust/issues/4604) | Win+D 失效且桌面變黑 | 不攔截 Win+D。桌面在最底層 | VM 按 Win+D 後截圖 | pending-vm |
@@ -109,3 +109,7 @@
 ## 多螢幕與 DPI PR 碰到的項目
 
 #4464、#1171、#4605、#3945、#2326。每個螢幕各有一條工作列，高度用該螢幕自己的 DPI。
+
+## 開始功能表視覺 PR 碰到的項目
+
+#1744、#3860、#2094、#1120。搜尋框有圖示與提示文字。圖示非同步載入。電源動作收進圖示選單。

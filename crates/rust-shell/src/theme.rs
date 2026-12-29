@@ -20,6 +20,7 @@ pub struct Theme {
     pub muted: u32,
     pub hover: u32,
     pub pressed: u32,
+    pub subtle: u32,
 }
 
 impl Theme {
@@ -36,6 +37,7 @@ impl Theme {
             muted: palette.muted,
             hover: palette.hover,
             pressed: palette.pressed,
+            subtle: palette.subtle,
         }
     }
 }

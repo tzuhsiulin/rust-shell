@@ -67,12 +67,24 @@ pub fn filter_start_indices(names: &[impl AsRef<str>], query: &str) -> Vec<usize
         .collect()
 }
 
+/// Split a browse list into a pinned grid and the remaining app list.
+pub fn split_start_browse(visible: usize, searching: bool) -> (usize, usize) {
+    if searching {
+        (0, visible)
+    } else {
+        let pinned = visible.min(crate::tokens::START_PINNED_COUNT);
+        (pinned, visible.saturating_sub(pinned))
+    }
+}
+
 /// Keyboard focus inside the Start popup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StartFocus {
     #[default]
     Search,
     Item(usize),
+    User,
+    Power,
     LogOff,
     Restart,
     ShutDown,
@@ -80,12 +92,15 @@ pub enum StartFocus {
 }
 
 impl StartFocus {
-    pub fn next(self, visible_items: usize) -> Self {
+    pub fn next(self, visible_items: usize, power_open: bool) -> Self {
         match self {
             Self::Search if visible_items > 0 => Self::Item(0),
-            Self::Search => Self::LogOff,
+            Self::Search => Self::User,
             Self::Item(index) if index + 1 < visible_items => Self::Item(index + 1),
-            Self::Item(_) => Self::LogOff,
+            Self::Item(_) => Self::User,
+            Self::User => Self::Power,
+            Self::Power if power_open => Self::LogOff,
+            Self::Power => Self::Search,
             Self::LogOff => Self::Restart,
             Self::Restart => Self::ShutDown,
             Self::ShutDown => Self::LaunchExplorer,
@@ -93,13 +108,16 @@ impl StartFocus {
         }
     }
 
-    pub fn prev(self, visible_items: usize) -> Self {
+    pub fn prev(self, visible_items: usize, power_open: bool) -> Self {
         match self {
-            Self::Search => Self::LaunchExplorer,
+            Self::Search if power_open => Self::LaunchExplorer,
+            Self::Search => Self::Power,
             Self::Item(0) => Self::Search,
             Self::Item(index) => Self::Item(index - 1),
-            Self::LogOff if visible_items > 0 => Self::Item(visible_items - 1),
-            Self::LogOff => Self::Search,
+            Self::User if visible_items > 0 => Self::Item(visible_items - 1),
+            Self::User => Self::Search,
+            Self::Power => Self::User,
+            Self::LogOff => Self::Power,
             Self::Restart => Self::LogOff,
             Self::ShutDown => Self::Restart,
             Self::LaunchExplorer => Self::ShutDown,
@@ -150,10 +168,20 @@ mod tests {
 
     #[test]
     fn keyboard_focus_walks_search_list_and_power_actions() {
-        assert_eq!(StartFocus::Search.next(2), StartFocus::Item(0));
-        assert_eq!(StartFocus::Item(1).next(2), StartFocus::LogOff);
-        assert_eq!(StartFocus::LaunchExplorer.next(2), StartFocus::Search);
-        assert_eq!(StartFocus::Search.prev(2), StartFocus::LaunchExplorer);
-        assert_eq!(StartFocus::Item(0).prev(2), StartFocus::Search);
+        assert_eq!(StartFocus::Search.next(2, false), StartFocus::Item(0));
+        assert_eq!(StartFocus::Item(1).next(2, false), StartFocus::User);
+        assert_eq!(StartFocus::User.next(2, false), StartFocus::Power);
+        assert_eq!(StartFocus::Power.next(2, false), StartFocus::Search);
+        assert_eq!(StartFocus::Power.next(2, true), StartFocus::LogOff);
+        assert_eq!(StartFocus::LaunchExplorer.next(2, true), StartFocus::Search);
+        assert_eq!(StartFocus::Search.prev(2, false), StartFocus::Power);
+        assert_eq!(StartFocus::Item(0).prev(2, false), StartFocus::Search);
+    }
+
+    #[test]
+    fn browse_splits_into_pinned_grid_and_list() {
+        assert_eq!(split_start_browse(12, false), (8, 4));
+        assert_eq!(split_start_browse(3, false), (3, 0));
+        assert_eq!(split_start_browse(12, true), (0, 12));
     }
 }

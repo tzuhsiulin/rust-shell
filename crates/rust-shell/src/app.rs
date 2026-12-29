@@ -1,5 +1,6 @@
 use crate::desktop;
 use crate::dpi::{dpi_for_window, enable_per_monitor_dpi};
+use crate::icons::{current_user_name, IconCache, WM_START_ICONS};
 use crate::ime::start_ex_style;
 use crate::launch::{detach_console_and_sanitize_stdio, spawn_quiet};
 use crate::render::{
@@ -12,6 +13,7 @@ use crate::theme::{apply_fluent_chrome, effect_settings, Theme};
 use crate::window_list::{activate_window, enumerate_task_windows, TaskWindow};
 use rust_shell_core::{
     filter_start_indices, scale_px, start_scene, EffectsLayer, StartFocus, TaskbarLayout,
+    START_HEIGHT, START_WIDTH,
 };
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -24,10 +26,10 @@ use windows::Win32::System::Shutdown::{
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    GetWindowTextW, LoadCursorW, RegisterClassW, SetWindowLongPtrW, ShowWindow, TranslateMessage,
-    EN_CHANGE, ES_AUTOHSCROLL, GWLP_WNDPROC, HMENU, IDC_ARROW, MSG, SW_SHOW, WM_COMMAND,
-    WM_CTLCOLOREDIT, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONUP, WM_PAINT, WNDCLASSW, WNDPROC, WS_CHILD,
-    WS_POPUP, WS_VISIBLE,
+    GetWindowTextW, LoadCursorW, RegisterClassW, SendMessageW, SetWindowLongPtrW, ShowWindow,
+    TranslateMessage, EN_CHANGE, ES_AUTOHSCROLL, GWLP_WNDPROC, HMENU, IDC_ARROW, MSG, SW_SHOW,
+    WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONUP, WM_PAINT, WNDCLASSW,
+    WNDPROC, WS_CHILD, WS_POPUP, WS_VISIBLE,
 };
 
 const START_CLASS: windows::core::PCWSTR = w!("RustShellStart");
@@ -53,6 +55,11 @@ struct AppState {
     start_hits: Vec<(RECT, HitTarget)>,
     hover: Option<HitTarget>,
     pressed: Option<HitTarget>,
+    start_hover: Option<HitTarget>,
+    start_pressed: Option<HitTarget>,
+    power_open: bool,
+    user_name: String,
+    icons: IconCache,
     clock: String,
     search_brush: isize,
     effects: Option<ShellEffects>,
@@ -287,8 +294,8 @@ fn open_start() -> windows::core::Result<()> {
         let instance = crate::win::module_instance()?;
         let taskbar = STATE.with(|state| HWND(state.borrow().taskbar as *mut _));
         let dpi = dpi_for_window(taskbar);
-        let width = scale_px(360, dpi);
-        let height = scale_px(520, dpi);
+        let width = scale_px(START_WIDTH, dpi);
+        let height = scale_px(START_HEIGHT, dpi);
         let mut rect = RECT::default();
         let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(taskbar, &mut rect);
         let hwnd = CreateWindowExW(
@@ -313,7 +320,14 @@ fn open_start() -> windows::core::Result<()> {
             state.start_items = enumerate_start_menu();
             state.start_query.clear();
             state.start_focus = StartFocus::Search;
+            state.power_open = false;
+            state.start_hover = None;
+            state.start_pressed = None;
+            if state.user_name.is_empty() {
+                state.user_name = current_user_name();
+            }
             refresh_start_visible(&mut state);
+            request_start_icons(&mut state);
             if let Some(effects) = state.effects.as_mut() {
                 let _ = effects.attach_functional_window(hwnd.0 as isize);
                 let _ = effects.play_popover_open();
@@ -337,7 +351,14 @@ fn create_search_edit(parent: HWND, dpi: u32) -> windows::core::Result<()> {
         let instance = crate::win::module_instance()?;
         let mut rect = RECT::default();
         let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(parent, &mut rect);
-        let scene = start_scene(rect.right - rect.left, rect.bottom - rect.top, dpi, 0);
+        let scene = start_scene(
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            dpi,
+            0,
+            0,
+            false,
+        );
         let edit = CreateWindowExW(
             Default::default(),
             w!("EDIT"),
@@ -345,9 +366,9 @@ fn create_search_edit(parent: HWND, dpi: u32) -> windows::core::Result<()> {
             WS_CHILD
                 | WS_VISIBLE
                 | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-            scene.search.left + scale_px(8, dpi),
+            scene.search.left + scale_px(36, dpi),
             scene.search.top + scale_px(8, dpi),
-            scene.search.width() - scale_px(16, dpi),
+            scene.search.width() - scale_px(48, dpi),
             scene.search.height() - scale_px(16, dpi),
             Some(parent),
             Some(HMENU(SEARCH_ID as *mut _)),
@@ -356,6 +377,16 @@ fn create_search_edit(parent: HWND, dpi: u32) -> windows::core::Result<()> {
         )?;
         let previous = SetWindowLongPtrW(edit, GWLP_WNDPROC, edit_proc as *const () as isize);
         EDIT_PROC.store(previous, std::sync::atomic::Ordering::SeqCst);
+        let cue: Vec<u16> = "搜尋應用程式"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let _ = SendMessageW(
+            edit,
+            0x1501,
+            Some(WPARAM(1)),
+            Some(LPARAM(cue.as_ptr() as isize)),
+        );
         STATE.with(|state| state.borrow_mut().start_edit = edit.0 as isize);
         Ok(())
     }
@@ -410,6 +441,7 @@ fn read_search_query() {
             unsafe { GetWindowTextW(HWND(state.start_edit as *mut _), &mut buf) }.max(0) as usize;
         state.start_query = String::from_utf16_lossy(&buf[..len]);
         refresh_start_visible(&mut state);
+        request_start_icons(&mut state);
         if state.start != 0 {
             invalidate(HWND(state.start as *mut _));
         }
@@ -458,15 +490,27 @@ unsafe extern "system" fn start_proc(
             STATE.with(|state| {
                 let mut state = state.borrow_mut();
                 let dpi = dpi_for_window(hwnd);
-                let paint = StartPaint {
-                    theme: Theme::current(),
-                    dpi,
-                    items: &state.start_items,
-                    visible: &state.start_visible,
-                    query: &state.start_query,
-                    focus: state.start_focus,
+                if state.icons.drain() {
+                    request_start_icons(&mut state);
+                }
+                let hits = {
+                    let icon_for = |path: &std::path::Path| state.icons.get(path);
+                    let paint = StartPaint {
+                        theme: Theme::current(),
+                        dpi,
+                        items: &state.start_items,
+                        visible: &state.start_visible,
+                        query: &state.start_query,
+                        focus: state.start_focus,
+                        hover: state.start_hover.clone(),
+                        pressed: state.start_pressed.clone(),
+                        power_open: state.power_open,
+                        user_name: &state.user_name,
+                        icon_for: &icon_for,
+                    };
+                    paint_start(hwnd, &paint)
                 };
-                state.start_hits = paint_start(hwnd, &paint);
+                state.start_hits = hits;
             });
             LRESULT(0)
         }
@@ -498,10 +542,32 @@ unsafe extern "system" fn start_proc(
             start_key(wparam.0 as u32);
             LRESULT(0)
         }
+        windows::Win32::UI::WindowsAndMessaging::WM_MOUSEMOVE => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            start_hover(hwnd, x, y);
+            LRESULT(0)
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONDOWN => {
+            let x = (lparam.0 & 0xFFFF) as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+            start_press(hwnd, x, y);
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
             start_click(x, y);
+            LRESULT(0)
+        }
+        WM_START_ICONS => {
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                if state.icons.drain() {
+                    request_start_icons(&mut state);
+                    invalidate(hwnd);
+                }
+            });
             LRESULT(0)
         }
         WM_DESTROY => {
@@ -517,6 +583,7 @@ unsafe extern "system" fn start_proc(
 }
 
 fn start_click(x: i32, y: i32) {
+    STATE.with(|state| state.borrow_mut().start_pressed = None);
     let action = STATE.with(|state| {
         let state = state.borrow();
         state
@@ -526,6 +593,17 @@ fn start_click(x: i32, y: i32) {
             .map(|(_, target)| target.clone())
     });
     match action {
+        Some(HitTarget::Power) => {
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                state.power_open = !state.power_open;
+                state.start_focus = StartFocus::Power;
+                if state.start != 0 {
+                    invalidate(HWND(state.start as *mut _));
+                }
+            });
+        }
+        Some(HitTarget::User) => {}
         Some(HitTarget::Search) => {
             STATE.with(|state| {
                 let edit = state.borrow().start_edit;
@@ -589,11 +667,21 @@ fn move_start_focus(forward: bool) {
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         let visible = state.start_visible.len();
+        let power_open = state.power_open;
         state.start_focus = if forward {
-            state.start_focus.next(visible)
+            state.start_focus.next(visible, power_open)
         } else {
-            state.start_focus.prev(visible)
+            state.start_focus.prev(visible, power_open)
         };
+        if matches!(
+            state.start_focus,
+            StartFocus::LogOff
+                | StartFocus::Restart
+                | StartFocus::ShutDown
+                | StartFocus::LaunchExplorer
+        ) {
+            state.power_open = true;
+        }
         if state.start != 0 {
             invalidate(HWND(state.start as *mut _));
         }
@@ -621,6 +709,16 @@ fn activate_start_focus() {
             if let Some(index) = index {
                 launch_visible_item(index);
             }
+        }
+        StartFocus::User => {}
+        StartFocus::Power => {
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                state.power_open = !state.power_open;
+                if state.start != 0 {
+                    invalidate(HWND(state.start as *mut _));
+                }
+            });
         }
         StartFocus::LogOff => start_click_target(HitTarget::LogOff),
         StartFocus::Restart => start_click_target(HitTarget::Restart),
@@ -664,6 +762,45 @@ fn start_click_target(target: HitTarget) {
         }
         _ => {}
     }
+}
+
+fn request_start_icons(state: &mut AppState) {
+    let hwnd = state.start;
+    let paths: Vec<_> = state
+        .start_visible
+        .iter()
+        .filter_map(|index| state.start_items.get(*index).map(|item| item.path.clone()))
+        .collect();
+    for path in paths {
+        state.icons.request(path, hwnd);
+    }
+}
+
+fn start_hover(hwnd: HWND, x: i32, y: i32) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let next = state
+            .start_hits
+            .iter()
+            .find(|(rect, _)| hit(*rect, x, y))
+            .map(|(_, target)| target.clone());
+        if next != state.start_hover {
+            state.start_hover = next;
+            invalidate(hwnd);
+        }
+    });
+}
+
+fn start_press(hwnd: HWND, x: i32, y: i32) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        state.start_pressed = state
+            .start_hits
+            .iter()
+            .find(|(rect, _)| hit(*rect, x, y))
+            .map(|(_, target)| target.clone());
+        invalidate(hwnd);
+    });
 }
 
 fn hit(rect: RECT, x: i32, y: i32) -> bool {

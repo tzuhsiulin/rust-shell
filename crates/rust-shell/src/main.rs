@@ -27,6 +27,8 @@ mod desktop;
 #[cfg(windows)]
 mod dpi;
 #[cfg(windows)]
+mod icons;
+#[cfg(windows)]
 mod ime;
 #[cfg(windows)]
 mod launch;

@@ -74,47 +74,157 @@ pub fn taskbar_scene(width: i32, height: i32, dpi: u32, window_count: usize) -> 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartScene {
     pub search: Rect,
+    pub search_icon: Rect,
+    pub pinned_label: Rect,
+    pub pinned: Vec<Rect>,
+    pub list_label: Rect,
     pub items: Vec<Rect>,
+    pub footer: Rect,
+    pub user: Rect,
+    pub power: Rect,
+    pub power_menu: Rect,
     pub log_off: Rect,
     pub restart: Rect,
     pub shut_down: Rect,
     pub explorer: Rect,
 }
 
-pub fn start_scene(width: i32, height: i32, dpi: u32, visible_items: usize) -> StartScene {
+pub fn start_scene(
+    width: i32,
+    height: i32,
+    dpi: u32,
+    pinned_count: usize,
+    list_count: usize,
+    power_open: bool,
+) -> StartScene {
+    use crate::tokens::{
+        START_FOOTER, START_LIST_ROW, START_PINNED_COLS, START_TILE, TYPE_CAPTION,
+    };
     let pad = scale_px(16, dpi);
-    let row = scale_px(36, dpi);
-    let gap = scale_px(4, dpi);
+    let gap = scale_px(8, dpi);
     let search = Rect {
         left: pad,
         top: pad,
         right: width - pad,
         bottom: pad + scale_px(40, dpi),
     };
-    let actions_top = height - pad - (row + gap) * 4;
+    let search_icon = Rect {
+        left: search.left + scale_px(12, dpi),
+        top: search.top + scale_px(8, dpi),
+        right: search.left + scale_px(32, dpi),
+        bottom: search.bottom - scale_px(8, dpi),
+    };
+    let footer = Rect {
+        left: 0,
+        top: height - scale_px(START_FOOTER, dpi),
+        right: width,
+        bottom: height,
+    };
+    let user = Rect {
+        left: pad,
+        top: footer.top + scale_px(8, dpi),
+        right: width / 2,
+        bottom: footer.bottom - scale_px(8, dpi),
+    };
+    let power = Rect {
+        left: width - pad - scale_px(40, dpi),
+        top: footer.top + scale_px(8, dpi),
+        right: width - pad,
+        bottom: footer.bottom - scale_px(8, dpi),
+    };
+    let menu_row = scale_px(36, dpi);
+    let menu_h = menu_row * 4 + scale_px(8, dpi);
+    let power_menu = Rect {
+        left: width - pad - scale_px(200, dpi),
+        top: if power_open {
+            footer.top - menu_h - scale_px(4, dpi)
+        } else {
+            footer.top
+        },
+        right: width - pad,
+        bottom: if power_open {
+            footer.top - scale_px(4, dpi)
+        } else {
+            footer.top
+        },
+    };
+    let action = |index: i32| Rect {
+        left: power_menu.left + scale_px(4, dpi),
+        top: power_menu.top + scale_px(4, dpi) + index * menu_row,
+        right: power_menu.right - scale_px(4, dpi),
+        bottom: power_menu.top + scale_px(4, dpi) + index * menu_row + menu_row,
+    };
+
+    let mut y = search.bottom + scale_px(16, dpi);
+    let pinned_label = Rect {
+        left: pad,
+        top: y,
+        right: width - pad,
+        bottom: y + scale_px(TYPE_CAPTION + 8, dpi),
+    };
+    if pinned_count > 0 {
+        y = pinned_label.bottom + scale_px(8, dpi);
+    }
+    let tile = scale_px(START_TILE, dpi);
+    let cols = START_PINNED_COLS;
+    let grid_w = width - pad * 2;
+    let cell_w = grid_w / cols;
+    let mut pinned = Vec::new();
+    for index in 0..pinned_count {
+        let col = (index as i32) % cols;
+        let row = (index as i32) / cols;
+        let left = pad + col * cell_w + (cell_w - tile) / 2;
+        let top = y + row * (tile + gap);
+        if top + tile > footer.top - gap {
+            break;
+        }
+        pinned.push(Rect {
+            left,
+            top,
+            right: left + tile,
+            bottom: top + tile,
+        });
+    }
+    if !pinned.is_empty() {
+        let rows = ((pinned.len() as i32) + cols - 1) / cols;
+        y += rows * (tile + gap) + scale_px(8, dpi);
+    } else if pinned_count == 0 {
+        y = search.bottom + scale_px(12, dpi);
+    }
+    let list_label = Rect {
+        left: pad,
+        top: y,
+        right: width - pad,
+        bottom: y + scale_px(TYPE_CAPTION + 8, dpi),
+    };
+    if list_count > 0 {
+        y = list_label.bottom + scale_px(4, dpi);
+    }
+    let row_h = scale_px(START_LIST_ROW, dpi);
     let mut items = Vec::new();
-    let mut y = search.bottom + scale_px(12, dpi);
-    for _ in 0..visible_items {
-        if y + row > actions_top - gap {
+    for _ in 0..list_count {
+        if y + row_h > footer.top - gap {
             break;
         }
         items.push(Rect {
             left: pad,
             top: y,
             right: width - pad,
-            bottom: y + row,
+            bottom: y + row_h,
         });
-        y += row + gap;
+        y += row_h;
     }
-    let action = |index: i32| Rect {
-        left: pad,
-        top: actions_top + index * (row + gap),
-        right: width - pad,
-        bottom: actions_top + index * (row + gap) + row,
-    };
     StartScene {
         search,
+        search_icon,
+        pinned_label,
+        pinned,
+        list_label,
         items,
+        footer,
+        user,
+        power,
+        power_menu,
         log_off: action(0),
         restart: action(1),
         shut_down: action(2),
@@ -170,11 +280,25 @@ mod tests {
 
     #[test]
     fn start_search_sits_above_the_list_and_power_row() {
-        let scene = start_scene(360, 520, 96, 6);
+        let scene = start_scene(480, 640, 96, 8, 4, false);
         assert_eq!(scene.search.top, 16);
-        assert_eq!(scene.items.len(), 6);
+        assert_eq!(scene.pinned.len(), 8);
+        assert_eq!(scene.items.len(), 4);
+        assert!(scene.pinned[0].top >= scene.search.bottom + 16);
+        assert!(scene.items[0].top > scene.pinned.last().unwrap().bottom);
+        assert!(scene.footer.top > scene.items.last().unwrap().bottom);
+        assert_eq!(scene.power_menu.height(), 0);
+        let open = start_scene(480, 640, 96, 8, 4, true);
+        assert!(open.power_menu.height() > 0);
+        assert!(open.log_off.top >= open.power_menu.top);
+        assert!(open.explorer.bottom <= open.power_menu.bottom);
+    }
+
+    #[test]
+    fn search_results_skip_the_pinned_grid() {
+        let scene = start_scene(480, 640, 96, 0, 5, false);
+        assert!(scene.pinned.is_empty());
+        assert_eq!(scene.items.len(), 5);
         assert!(scene.items[0].top >= scene.search.bottom + 12);
-        assert!(scene.explorer.bottom <= 520 - 16);
-        assert!(scene.log_off.top > scene.items.last().unwrap().bottom);
     }
 }

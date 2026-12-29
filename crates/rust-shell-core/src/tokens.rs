@@ -17,6 +17,19 @@ pub const RADIUS_OVERLAY: i32 = 8;
 /// Type ramp at 96 DPI.
 pub const TYPE_CAPTION: i32 = 12;
 pub const TYPE_BODY: i32 = 14;
+pub const TYPE_BODY_STRONG: i32 = 14;
+pub const TYPE_SUBTITLE: i32 = 20;
+
+/// Start popup metrics at 96 DPI.
+pub const START_WIDTH: i32 = 480;
+pub const START_HEIGHT: i32 = 640;
+pub const START_PINNED_COUNT: usize = 8;
+pub const START_PINNED_COLS: i32 = 4;
+pub const START_TILE: i32 = 96;
+pub const START_LIST_ROW: i32 = 40;
+pub const START_FOOTER: i32 = 56;
+pub const START_ICON: i32 = 24;
+pub const START_TILE_ICON: i32 = 32;
 
 /// Taskbar metrics at 96 DPI.
 pub const TASKBAR_HEIGHT: i32 = 48;
@@ -97,6 +110,12 @@ mod tests {
             SPACE_4,
             TASKBAR_HEIGHT,
             TASKBAR_BUTTON,
+            START_WIDTH,
+            START_HEIGHT,
+            START_TILE,
+            START_LIST_ROW,
+            START_FOOTER,
+            TYPE_SUBTITLE,
         ] {
             assert_eq!(value % 4, 0);
         }
