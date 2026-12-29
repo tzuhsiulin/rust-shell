@@ -29,6 +29,7 @@ cargo test --workspace --locked
 ## 文件
 
 - [擁有者準備事項](docs/owner-setup.md)
+- [Guard 與退回 Explorer](docs/guard.md)
 - [VM 測試](docs/vm-testing.md)
 - [設計方向](docs/design.md)
 - [WinRust 議題對照](docs/winrust-lessons.md)

@@ -5,6 +5,7 @@
 
 pub mod crash;
 pub mod effects;
+pub mod history;
 pub mod layout;
 pub mod liveness;
 pub mod paths;
@@ -17,6 +18,9 @@ pub mod window_filter;
 
 pub use crash::{CrashDecision, CrashPolicy, CrashTracker};
 pub use effects::{EffectSettings, EffectsLayer, MaterialSurface, NullEffects};
+pub use history::{
+    format_start_history, history_exceeds_budget, parse_start_history, prune_start_history,
+};
 pub use layout::{scale_px, TaskbarLayout};
 pub use liveness::{judge_liveness, Liveness, LivenessSample};
 pub use paths::{guard_log_dir, install_dir, DISABLE_MARKER_NAME};

@@ -29,6 +29,10 @@ fn run() -> Result<(), String> {
 
     sanitize_stdio();
     log_line("guard start");
+    if let Err(error) = refuse_if_elevated() {
+        log_line(&error);
+        return launch_explorer();
+    }
 
     if disable_requested() {
         log_line("disable marker or env set; launching Explorer");
@@ -45,7 +49,11 @@ fn run() -> Result<(), String> {
 
     let policy = CrashPolicy::from_env_or_default();
     let mut tracker = CrashTracker::new(policy, Instant::now());
-    persist_start_count(&start_history_path(&local), 0);
+    let history_path = start_history_path(&local);
+    if persisted_budget_exhausted(&history_path, policy) {
+        log_line("persisted crash budget exhausted; falling back to Explorer");
+        return launch_explorer();
+    }
 
     loop {
         if disable_requested() || disable_marker_path(&local).exists() {
@@ -59,7 +67,7 @@ fn run() -> Result<(), String> {
             }
             CrashDecision::Allow => {}
         }
-        persist_start_count(&start_history_path(&local), 1);
+        record_start(&history_path, policy);
 
         let shell = sibling_exe("rust-shell.exe")?;
         log_line(&format!("launch {}", shell.display()));
@@ -67,9 +75,7 @@ fn run() -> Result<(), String> {
         let mut child = quiet_command(&shell)
             .spawn()
             .map_err(|e| format!("spawn rust-shell: {e}"))?;
-        let status = child
-            .wait()
-            .map_err(|e| format!("wait rust-shell: {e}"))?;
+        let status = child.wait().map_err(|e| format!("wait rust-shell: {e}"))?;
         let ran_for = started.elapsed();
         log_line(&format!(
             "rust-shell exited status={status} ran_for={}ms",
@@ -159,21 +165,110 @@ fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command 
 
 #[cfg(windows)]
 fn sanitize_stdio() {
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    use windows::Win32::System::Console::{
+        GetStdHandle, SetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+
     unsafe {
         let _ = windows::Win32::System::Console::FreeConsole();
+        let nul = CreateFileW(
+            windows::core::w!("NUL"),
+            0x8000_0000 | 0x4000_0000,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            None,
+        );
+        let Ok(nul) = nul else {
+            log_line("CreateFile NUL failed after FreeConsole");
+            return;
+        };
+        for handle_id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            let current = GetStdHandle(handle_id).unwrap_or_default();
+            if current.is_invalid() {
+                if let Err(error) = SetStdHandle(handle_id, nul) {
+                    log_line(&format!("SetStdHandle failed: {error}"));
+                }
+            }
+        }
     }
 }
 
 #[cfg(windows)]
-fn persist_start_count(path: &std::path::Path, increment: u32) {
+fn refuse_if_elevated() -> Result<(), String> {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)
+            .map_err(|e| format!("OpenProcessToken: {e}"))?;
+        let mut elevation = TOKEN_ELEVATION::default();
+        let mut returned = 0u32;
+        let result = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some(&mut elevation as *mut TOKEN_ELEVATION as *mut _),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut returned,
+        );
+        if let Err(error) = CloseHandle(token) {
+            log_line(&format!("CloseHandle token failed: {error}"));
+        }
+        result.map_err(|e| format!("GetTokenInformation: {e}"))?;
+        if elevation.TokenIsElevated != 0 {
+            Err("rust-shell-guard must not run elevated".into())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[cfg(windows)]
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(windows)]
+fn load_history(path: &std::path::Path) -> Vec<u64> {
+    std::fs::read_to_string(path)
+        .map(|text| rust_shell_core::parse_start_history(&text))
+        .unwrap_or_default()
+}
+
+#[cfg(windows)]
+fn persisted_budget_exhausted(
+    path: &std::path::Path,
+    policy: rust_shell_core::CrashPolicy,
+) -> bool {
+    rust_shell_core::history_exceeds_budget(
+        &load_history(path),
+        unix_now(),
+        policy.window.as_secs(),
+        policy.max_starts,
+    )
+}
+
+#[cfg(windows)]
+fn record_start(path: &std::path::Path, policy: rust_shell_core::CrashPolicy) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let current = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| s.trim().parse::<u32>().ok())
-        .unwrap_or(0);
-    let _ = std::fs::write(path, (current + increment).to_string());
+    let now = unix_now();
+    let mut starts =
+        rust_shell_core::prune_start_history(&load_history(path), now, policy.window.as_secs());
+    starts.push(now);
+    let _ = std::fs::write(path, rust_shell_core::format_start_history(&starts));
 }
 
 #[cfg(windows)]

@@ -16,7 +16,10 @@ pub fn guard_log_dir(local_app_data: impl AsRef<Path>) -> PathBuf {
 }
 
 pub fn disable_marker_path(local_app_data: impl AsRef<Path>) -> PathBuf {
-    local_app_data.as_ref().join("rust-shell").join(DISABLE_MARKER_NAME)
+    local_app_data
+        .as_ref()
+        .join("rust-shell")
+        .join(DISABLE_MARKER_NAME)
 }
 
 pub fn start_history_path(local_app_data: impl AsRef<Path>) -> PathBuf {
@@ -35,7 +38,10 @@ mod tests {
         let dir = install_dir(r"C:\Program Files");
         assert!(dir.ends_with("rust-shell"));
         assert!(dir.to_string_lossy().contains("Program Files"));
-        assert!(!dir.to_string_lossy().to_ascii_lowercase().contains("appdata"));
+        assert!(!dir
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .contains("appdata"));
     }
 
     #[test]
@@ -43,5 +49,13 @@ mod tests {
         let dir = guard_log_dir(r"C:\Users\Test\AppData\Local");
         assert!(dir.ends_with("logs"));
         assert!(dir.to_string_lossy().contains("rust-shell"));
+    }
+
+    #[test]
+    fn disable_marker_lives_under_local_app_data() {
+        let path = disable_marker_path(r"C:\Users\Test\AppData\Local");
+        assert!(path.ends_with("disable"));
+        assert!(path.to_string_lossy().contains("rust-shell"));
+        assert!(!path.to_string_lossy().contains("Program Files"));
     }
 }
