@@ -38,7 +38,7 @@ pub use perf::{COLD_START_BUDGET_MS, FILTER_10K_BUDGET_US, IDLE_WORKING_SET_BUDG
 pub use scene::{
     active_pip, pinned_icon_left, recommended_icon_left, start_popup_height, start_scene,
     taskbar_button_width, taskbar_scene, tray_overflow_panel, Rect, StartScene, StartView,
-    TaskbarScene, TraySpec, TRAY_SYSTEM_ICONS, TRAY_VISIBLE_APPS,
+    TaskbarScene, TraySpec, TRAY_SYSTEM_ICON, TRAY_SYSTEM_ICONS, TRAY_VISIBLE_APPS,
 };
 pub use shell_events::{shell_hook_needs_window_refresh, win_event_needs_window_refresh};
 pub use start_menu::{

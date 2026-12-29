@@ -30,6 +30,8 @@ pub struct TaskbarScene {
     pub windows: Vec<Rect>,
     pub clock: Rect,
     pub tray: Vec<Rect>,
+    pub system_pill: Rect,
+    pub system_icons: Vec<Rect>,
     pub tray_overflow: Rect,
     pub overflow: usize,
 }
@@ -44,6 +46,7 @@ pub struct TraySpec {
 
 pub const TRAY_VISIBLE_APPS: usize = 6;
 pub const TRAY_SYSTEM_ICONS: usize = 3;
+pub const TRAY_SYSTEM_ICON: i32 = 16;
 
 impl TraySpec {
     pub fn live(app_count: usize) -> Self {
@@ -108,9 +111,42 @@ pub fn taskbar_scene(
         right: 0,
         bottom: 0,
     };
+    let mut system_pill = Rect {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let mut system_icons = Vec::new();
     let mut tray_left = clock.left - layout.gap;
-    let visible = tray.apps + tray.system;
-    for _ in 0..visible {
+    if tray.system > 0 {
+        let icon = scale_px(TRAY_SYSTEM_ICON, dpi);
+        let pad = scale_px(8, dpi);
+        let gap = scale_px(8, dpi);
+        let pill_w = pad * 2 + tray.system as i32 * icon + (tray.system as i32 - 1).max(0) * gap;
+        let pill_h = scale_px(32, dpi);
+        tray_left -= pill_w;
+        if tray_left >= start.right + layout.gap {
+            system_pill = Rect {
+                left: tray_left,
+                top: y + (layout.button - pill_h) / 2,
+                right: tray_left + pill_w,
+                bottom: y + (layout.button - pill_h) / 2 + pill_h,
+            };
+            for index in 0..tray.system {
+                let left = system_pill.left + pad + index as i32 * (icon + gap);
+                let top = system_pill.top + (system_pill.height() - icon) / 2;
+                system_icons.push(Rect {
+                    left,
+                    top,
+                    right: left + icon,
+                    bottom: top + icon,
+                });
+            }
+            tray_left -= tray_gap;
+        }
+    }
+    for _ in 0..tray.apps {
         tray_left -= tray_size;
         if tray_left < start.right + layout.gap {
             break;
@@ -137,11 +173,12 @@ pub fn taskbar_scene(
     }
     let windows_right = if tray_overflow.width() > 0 {
         tray_overflow.left - layout.gap
+    } else if let Some(first) = tray_slots.first() {
+        first.left - layout.gap
+    } else if system_pill.width() > 0 {
+        system_pill.left - layout.gap
     } else {
-        tray_slots
-            .first()
-            .map(|rect| rect.left - layout.gap)
-            .unwrap_or(clock.left - layout.gap)
+        clock.left - layout.gap
     };
     let mut windows = Vec::new();
     let mut x = start.right + layout.gap;
@@ -164,11 +201,18 @@ pub fn taskbar_scene(
         windows,
         clock,
         tray: tray_slots,
+        system_pill,
+        system_icons,
         tray_overflow,
     }
 }
 
-pub fn tray_overflow_panel(anchor: Rect, hidden: usize, dpi: u32) -> (Rect, Vec<Rect>) {
+pub fn tray_overflow_panel(
+    anchor: Rect,
+    hidden: usize,
+    dpi: u32,
+    bounds_right: i32,
+) -> (Rect, Vec<Rect>) {
     let slot = scale_px(32, dpi);
     let pad = scale_px(8, dpi);
     let gap = scale_px(4, dpi);
@@ -176,10 +220,18 @@ pub fn tray_overflow_panel(anchor: Rect, hidden: usize, dpi: u32) -> (Rect, Vec<
     let rows = ((hidden as i32) + cols - 1) / cols;
     let width = pad * 2 + cols * slot + (cols - 1).max(0) * gap;
     let height = pad * 2 + rows.max(1) * slot + (rows - 1).max(0) * gap;
+    let center = (anchor.left + anchor.right) / 2;
+    let mut left = center - width / 2;
+    if left < 0 {
+        left = 0;
+    }
+    if bounds_right > 0 && left + width > bounds_right {
+        left = (bounds_right - width).max(0);
+    }
     let panel = Rect {
-        left: (anchor.right - width).max(0),
+        left,
         top: anchor.top - height - scale_px(8, dpi),
-        right: (anchor.right - width).max(0) + width,
+        right: left + width,
         bottom: anchor.top - scale_px(8, dpi),
     };
     let mut icons = Vec::new();
@@ -718,17 +770,23 @@ mod tests {
         assert!(empty.windows[0].right + 8 <= empty.clock.left);
 
         let preview = taskbar_scene(1280, 48, 96, &["記事本"], TraySpec::preview());
-        assert_eq!(preview.tray.len(), 3);
+        assert!(preview.tray.is_empty());
+        assert_eq!(preview.system_icons.len(), 3);
+        assert_eq!(preview.system_icons[0].width(), 16);
+        assert!(preview.system_pill.width() > 0);
         assert!(preview.tray_overflow.width() > 0);
-        assert_eq!(preview.tray[0].left - preview.tray_overflow.right, 4);
-        assert_eq!(preview.clock.left - preview.tray[2].right, 8);
+        assert_eq!(preview.system_pill.left - preview.tray_overflow.right, 4);
+        assert_eq!(preview.clock.left - preview.system_pill.right, 8);
 
         let live = TraySpec::live(8);
         assert_eq!(live.apps, 6);
         assert!(live.overflow);
-        let (panel, icons) = tray_overflow_panel(preview.tray_overflow, 2, 96);
-        assert_eq!(icons.len(), 2);
-        assert!(panel.bottom <= preview.tray_overflow.top);
+        let (panel, icons) = tray_overflow_panel(preview.tray_overflow, 3, 96, 1280);
+        assert_eq!(icons.len(), 3);
+        assert_eq!(preview.tray_overflow.top - panel.bottom, 8);
+        let chevron_center = (preview.tray_overflow.left + preview.tray_overflow.right) / 2;
+        let panel_center = (panel.left + panel.right) / 2;
+        assert_eq!(panel_center, chevron_center);
     }
 
     #[test]

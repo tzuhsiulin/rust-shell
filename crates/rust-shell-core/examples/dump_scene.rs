@@ -47,14 +47,32 @@ fn main() {
     }
     println!("  ],");
     println!("  \"tray\": [");
-    let kinds = ["network", "volume", "battery"];
     for (index, rect) in scene.tray.iter().enumerate() {
         let comma = if index + 1 == scene.tray.len() {
             ""
         } else {
             ","
         };
-        let kind = kinds.get(index).copied().unwrap_or("app");
+        println!(
+            "    {{\"left\": {}, \"top\": {}, \"right\": {}, \"bottom\": {}, \"kind\": \"app\"}}{comma}",
+            rect.left, rect.top, rect.right, rect.bottom
+        );
+    }
+    println!("  ],");
+    if scene.system_pill.width() > 0 {
+        print_rect("system_pill", scene.system_pill);
+    } else {
+        println!("  \"system_pill\": null,");
+    }
+    println!("  \"system_icons\": [");
+    let kinds = ["network", "volume", "battery"];
+    for (index, rect) in scene.system_icons.iter().enumerate() {
+        let comma = if index + 1 == scene.system_icons.len() {
+            ""
+        } else {
+            ","
+        };
+        let kind = kinds.get(index).copied().unwrap_or("system");
         println!(
             "    {{\"left\": {}, \"top\": {}, \"right\": {}, \"bottom\": {}, \"kind\": \"{kind}\"}}{comma}",
             rect.left, rect.top, rect.right, rect.bottom

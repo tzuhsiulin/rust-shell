@@ -166,6 +166,7 @@ pub fn paint_taskbar(hwnd: HWND) {
                 pressed: state.pressed.clone(),
                 icon_for: &|path| state.icons.get_sized(path, false),
                 tray: rust_shell_core::TraySpec::live(crate::tray::icons().len()),
+                overflow_open: crate::tray::overflow_open(),
             };
             gdi_paint_taskbar(hwnd, &paint)
         };
@@ -353,7 +354,7 @@ pub fn taskbar_click(hwnd: HWND, x: i32, y: i32) {
             );
             crate::tray::toggle_overflow(hwnd, scene.tray_overflow);
         }
-        Some(HitTarget::Clock) | Some(HitTarget::TraySystem(_)) => {
+        Some(HitTarget::Clock) | Some(HitTarget::TraySystemPill) => {
             crate::tray::hide_overflow();
         }
         _ => {}

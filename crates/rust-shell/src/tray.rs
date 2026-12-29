@@ -129,9 +129,9 @@ pub fn toggle_overflow(taskbar: HWND, anchor: rust_shell_core::Rect) {
             return;
         }
         let dpi = crate::dpi::dpi_for_window(taskbar);
-        let (panel, _) = tray_overflow_panel(anchor, hidden.len(), dpi);
         let mut bar = RECT::default();
         let _ = GetWindowRect(taskbar, &mut bar);
+        let (panel, _) = tray_overflow_panel(anchor, hidden.len(), dpi, bar.right - bar.left);
         let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
             hwnd,
             Some(windows::Win32::UI::WindowsAndMessaging::HWND_TOPMOST),
@@ -141,7 +141,19 @@ pub fn toggle_overflow(taskbar: HWND, anchor: rust_shell_core::Rect) {
             panel.height(),
             windows::Win32::UI::WindowsAndMessaging::SWP_SHOWWINDOW,
         );
+        crate::theme::apply_fluent_chrome(hwnd, crate::theme::Theme::current().dark);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        crate::app::invalidate(taskbar);
+    }
+}
+
+pub fn overflow_open() -> bool {
+    let bits = FLYOUT.lock().map(|guard| *guard).unwrap_or(0);
+    if bits == 0 {
+        return false;
+    }
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(HWND(bits as *mut _)).as_bool()
     }
 }
 
@@ -150,6 +162,9 @@ pub fn hide_overflow() {
     if bits != 0 {
         unsafe {
             let _ = ShowWindow(HWND(bits as *mut _), SW_HIDE);
+        }
+        if let Some(bar) = crate::app::primary_taskbar() {
+            crate::app::invalidate(HWND(bar as *mut _));
         }
     }
 }
@@ -239,6 +254,7 @@ fn paint_flyout(hwnd: HWND) {
         FillRect(hdc, &rect, brush);
         let _ = DeleteObject(brush.into());
         let dpi = crate::dpi::dpi_for_window(hwnd);
+        paint_flyout_chrome(hdc, rect, theme, dpi);
         let hidden = hidden_icons();
         let slots = flyout_slots(rect, hidden.len(), dpi);
         for (entry, slot) in hidden.iter().zip(slots.iter()) {
@@ -261,8 +277,50 @@ fn paint_flyout(hwnd: HWND) {
     }
 }
 
+fn mix_color(base: u32, over: u32, alpha: u32) -> u32 {
+    let blend = |shift: u32| {
+        let b = (base >> shift) & 255;
+        let o = (over >> shift) & 255;
+        ((b * (255 - alpha) + o * alpha) / 255) & 255
+    };
+    blend(0) | (blend(8) << 8) | (blend(16) << 16)
+}
+
+fn paint_flyout_chrome(
+    hdc: windows::Win32::Graphics::Gdi::HDC,
+    rect: RECT,
+    theme: crate::theme::Theme,
+    dpi: u32,
+) {
+    let radius = rust_shell_core::scale_px(8, dpi);
+    unsafe {
+        let brush = windows::Win32::Graphics::Gdi::GetStockObject(
+            windows::Win32::Graphics::Gdi::NULL_BRUSH,
+        );
+        let pen = windows::Win32::Graphics::Gdi::CreatePen(
+            windows::Win32::Graphics::Gdi::PS_SOLID,
+            1,
+            windows::Win32::Foundation::COLORREF(mix_color(theme.background, theme.subtle, 48)),
+        );
+        let old_brush = windows::Win32::Graphics::Gdi::SelectObject(hdc, brush);
+        let old_pen = windows::Win32::Graphics::Gdi::SelectObject(hdc, pen.into());
+        let _ = windows::Win32::Graphics::Gdi::RoundRect(
+            hdc,
+            rect.left,
+            rect.top,
+            rect.right - 1,
+            rect.bottom - 1,
+            radius * 2,
+            radius * 2,
+        );
+        windows::Win32::Graphics::Gdi::SelectObject(hdc, old_brush);
+        windows::Win32::Graphics::Gdi::SelectObject(hdc, old_pen);
+        let _ = windows::Win32::Graphics::Gdi::DeleteObject(pen.into());
+    }
+}
+
 fn flyout_slots(rect: RECT, hidden: usize, dpi: u32) -> Vec<rust_shell_core::Rect> {
-    let (_, slots) = tray_overflow_panel(
+    let (panel, slots) = tray_overflow_panel(
         rust_shell_core::Rect {
             left: 0,
             top: rect.bottom + rust_shell_core::scale_px(8, dpi),
@@ -271,8 +329,17 @@ fn flyout_slots(rect: RECT, hidden: usize, dpi: u32) -> Vec<rust_shell_core::Rec
         },
         hidden,
         dpi,
+        rect.right,
     );
     slots
+        .into_iter()
+        .map(|slot| rust_shell_core::Rect {
+            left: slot.left - panel.left,
+            top: slot.top - panel.top,
+            right: slot.right - panel.left,
+            bottom: slot.bottom - panel.top,
+        })
+        .collect()
 }
 
 fn click_flyout(hwnd: HWND, x: i32, y: i32, message: u32) {
