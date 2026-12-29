@@ -119,6 +119,7 @@ function Capture-TaskbarDesktop([string]$Theme, [int]$Dpi, [string]$Scale) {
     $env:RUST_SHELL_THEME = $Theme
     $env:RUST_SHELL_DPI = "$Dpi"
     $env:RUST_SHELL_CAPTURE_DESKTOP = '1'
+    $env:RUST_SHELL_PREVIEW_TRAY = '1'
     $stdoutPath = Join-Path $env:TEMP "rust-shell-taskbar-$Theme-$Scale-stdout.txt"
     $stderrPath = Join-Path $env:TEMP "rust-shell-taskbar-$Theme-$Scale-stderr.txt"
     Remove-Item -LiteralPath $stdoutPath, $stderrPath -ErrorAction SilentlyContinue
@@ -158,7 +159,7 @@ function Capture-TaskbarDesktop([string]$Theme, [int]$Dpi, [string]$Scale) {
             foreach ($procWindow in @(Get-Process | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle })) {
                 if ($procWindow.ProcessName -notin @('rust-shell', 'powershell', 'pwsh')) { $windows++ }
             }
-            $group = $button + $gap + $button
+            $group = $button + $gap + $button + $gap + $button
             for ($i = 0; $i -lt $windows; $i++) { $group += $gap + $button }
             $startLeft = [Math]::Max(12, [int](($width - $group) / 2))
             $startLeft + $button + $gap + [int]($button / 2)
@@ -243,6 +244,7 @@ function Capture-TaskbarDesktop([string]$Theme, [int]$Dpi, [string]$Scale) {
         Remove-Item Env:RUST_SHELL_THEME -ErrorAction SilentlyContinue
         Remove-Item Env:RUST_SHELL_DPI -ErrorAction SilentlyContinue
         Remove-Item Env:RUST_SHELL_CAPTURE_DESKTOP -ErrorAction SilentlyContinue
+        Remove-Item Env:RUST_SHELL_PREVIEW_TRAY -ErrorAction SilentlyContinue
     }
 }
 

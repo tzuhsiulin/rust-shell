@@ -166,8 +166,8 @@ def render_bar(scene: dict, titles: list[str], hover: str | None, image: Image.I
     start = scene["start"]
     if hover == "start":
         rounded(draw, start, colorref(scene["hover"]), radius)
-    block = max(16, int(24 * scale))
-    gap = max(2, int(4 * scale))
+    block = max(14, int(20 * scale))
+    gap = max(2, int(2 * scale))
     mark = (block - gap) // 2
     left = start["left"] + (start["right"] - start["left"] - block) / 2
     top = start["top"] + (start["bottom"] - start["top"] - block) / 2
@@ -184,7 +184,7 @@ def render_bar(scene: dict, titles: list[str], hover: str | None, image: Image.I
         cx = (search["left"] + search["right"]) / 2 - scale
         cy = (search["top"] + search["bottom"]) / 2 - scale
         radius_s = max(6, int(7 * scale))
-        stroke = max(2, int(2 * scale))
+        stroke = max(1, int(1 * scale))
         draw.ellipse(
             [cx - radius_s, cy - radius_s, cx + radius_s, cy + radius_s],
             outline=colorref(scene["foreground"]),
@@ -193,6 +193,29 @@ def render_bar(scene: dict, titles: list[str], hover: str | None, image: Image.I
         draw.line(
             [(cx + radius_s - stroke, cy + radius_s - stroke), (cx + radius_s + 4 * scale, cy + radius_s + 4 * scale)],
             fill=colorref(scene["foreground"]),
+            width=stroke,
+        )
+    task_view = scene.get("task_view")
+    if task_view:
+        if hover == "task-view":
+            rounded(draw, task_view, colorref(scene["hover"]), radius)
+        cx = (task_view["left"] + task_view["right"]) / 2
+        cy = (task_view["top"] + task_view["bottom"]) / 2
+        w = 12 * scale
+        h = 10 * scale
+        shift = 3 * scale
+        stroke = max(2, int(2 * scale))
+        color = colorref(scene["foreground"])
+        draw.rounded_rectangle(
+            [cx - w / 2 - shift, cy - h / 2 - shift, cx + w / 2 - shift, cy + h / 2 - shift],
+            radius=2,
+            outline=color,
+            width=stroke,
+        )
+        draw.rounded_rectangle(
+            [cx - w / 2 + shift, cy - h / 2 + shift, cx + w / 2 + shift, cy + h / 2 + shift],
+            radius=2,
+            outline=color,
             width=stroke,
         )
     for index, rect in enumerate(scene["windows"]):
@@ -255,6 +278,17 @@ def render_bar(scene: dict, titles: list[str], hover: str | None, image: Image.I
     mid = (clock["top"] + clock["bottom"]) / 2
     draw.text((right, mid - int(8 * scale)), time_text, fill=colorref(scene["foreground"]), font=body, anchor="rm")
     draw.text((right, mid + int(8 * scale)), date_text, fill=subtle, font=caption, anchor="rm")
+    show_desktop = scene.get("show_desktop")
+    if show_desktop:
+        inset = max(6, int(8 * scale))
+        draw.line(
+            [
+                (show_desktop["left"], show_desktop["top"] + inset),
+                (show_desktop["left"], show_desktop["bottom"] - inset),
+            ],
+            fill=colorref(scene["foreground"]),
+            width=1,
+        )
 
 
 def main() -> int:

@@ -3,7 +3,7 @@
 use crate::layout::{scale_px, TaskbarLayout};
 use crate::tokens::{
     ACTIVE_PIP_HEIGHT, ACTIVE_PIP_WIDTH, RUNNING_PIP_WIDTH, TASKBAR_BUTTON, TASKBAR_CLOCK_PAD,
-    TASKBAR_CLOCK_WIDTH,
+    TASKBAR_CLOCK_WIDTH, TASKBAR_SHOW_DESKTOP,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,8 +28,10 @@ impl Rect {
 pub struct TaskbarScene {
     pub start: Rect,
     pub search: Rect,
+    pub task_view: Rect,
     pub windows: Vec<Rect>,
     pub clock: Rect,
+    pub show_desktop: Rect,
     pub tray: Vec<Rect>,
     pub system_pill: Rect,
     pub system_icons: Vec<Rect>,
@@ -99,10 +101,16 @@ pub fn taskbar_scene(
     let y = (height - layout.button) / 2;
     let button = layout.button;
     let clock_pad = scale_px(TASKBAR_CLOCK_PAD, dpi);
+    let show_desktop = Rect {
+        left: width - scale_px(TASKBAR_SHOW_DESKTOP, dpi),
+        top: 0,
+        right: width,
+        bottom: height,
+    };
     let clock = Rect {
-        left: width - clock_pad - scale_px(TASKBAR_CLOCK_WIDTH, dpi),
+        left: show_desktop.left - clock_pad - scale_px(TASKBAR_CLOCK_WIDTH, dpi),
         top: y,
-        right: width - clock_pad,
+        right: show_desktop.left - clock_pad,
         bottom: y + layout.button,
     };
     let tray_size = scale_px(24, dpi);
@@ -184,7 +192,7 @@ pub fn taskbar_scene(
         clock.left - layout.gap
     };
     let mut visible = 0usize;
-    let mut group_w = button + layout.gap + button;
+    let mut group_w = button + layout.gap + button + layout.gap + button;
     for title in titles {
         let next = group_w + layout.gap + taskbar_button_width(title, dpi);
         if layout.padding + next > windows_right {
@@ -212,8 +220,14 @@ pub fn taskbar_scene(
         right: start.right + layout.gap + button,
         bottom: y + layout.button,
     };
+    let task_view = Rect {
+        left: search.right + layout.gap,
+        top: y,
+        right: search.right + layout.gap + button,
+        bottom: y + layout.button,
+    };
     let mut windows = Vec::new();
-    let mut x = search.right + layout.gap;
+    let mut x = task_view.right + layout.gap;
     for title in titles.iter().take(visible) {
         let button_w = taskbar_button_width(title, dpi);
         windows.push(Rect {
@@ -227,9 +241,11 @@ pub fn taskbar_scene(
     TaskbarScene {
         start,
         search,
+        task_view,
         overflow: titles.len().saturating_sub(windows.len()),
         windows,
         clock,
+        show_desktop,
         tray: tray_slots,
         system_pill,
         system_icons,
@@ -785,17 +801,20 @@ mod tests {
     #[test]
     fn start_and_clock_sit_on_the_padding_grid() {
         let scene = taskbar_scene(1920, 48, 96, &["記事本", "設定"], TraySpec::default());
-        assert_eq!(scene.clock.right, 1920 - 12);
-        assert_eq!(1920 - scene.clock.right, 12);
+        assert_eq!(scene.show_desktop.right, 1920);
+        assert_eq!(scene.show_desktop.width(), 8);
+        assert_eq!(scene.clock.right, scene.show_desktop.left - 12);
         assert_eq!(scene.windows.len(), 2);
         assert!(scene.tray.is_empty());
         assert_eq!(scene.tray_overflow.width(), 0);
         assert_eq!(scene.start.width(), 40);
         assert_eq!(scene.search.width(), 40);
+        assert_eq!(scene.task_view.width(), 40);
         assert_eq!(scene.search.left, scene.start.right + 8);
+        assert_eq!(scene.task_view.left, scene.search.right + 8);
         assert_eq!(scene.windows[0].width(), 40);
         assert_eq!(scene.windows[1].width(), 40);
-        assert_eq!(scene.windows[0].left, scene.search.right + 8);
+        assert_eq!(scene.windows[0].left, scene.task_view.right + 8);
         assert!(scene.windows[1].right + 8 <= scene.clock.left);
         assert_eq!(scene.windows[1].left - scene.windows[0].right, 8);
         let group_left = scene.start.left;

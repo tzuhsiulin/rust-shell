@@ -24,6 +24,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HitTarget {
     Start,
+    TaskView,
+    ShowDesktop,
     Window(isize),
     StartItem(usize),
     Search,
@@ -165,8 +167,28 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
         if search_fill != paint.theme.background {
             fill_round(hdc, &search, search_fill, paint.layout.dpi);
         }
-        draw_search_glyph(hdc, search, paint.theme.foreground, paint.layout.dpi);
+        draw_search_glyph(
+            hdc,
+            search,
+            paint.theme.foreground,
+            paint.layout.dpi,
+            scale_px(1, paint.layout.dpi).max(1),
+        );
         hits.push((search, HitTarget::Search));
+
+        let task_view = to_win(scene.task_view);
+        let task_view_fill = if paint.pressed == Some(HitTarget::TaskView) {
+            paint.theme.pressed
+        } else if paint.hover == Some(HitTarget::TaskView) {
+            paint.theme.hover
+        } else {
+            paint.theme.background
+        };
+        if task_view_fill != paint.theme.background {
+            fill_round(hdc, &task_view, task_view_fill, paint.layout.dpi);
+        }
+        draw_task_view_glyph(hdc, task_view, paint.theme.foreground, paint.layout.dpi);
+        hits.push((task_view, HitTarget::TaskView));
 
         for (window, slot) in paint.windows.iter().zip(scene.windows.iter()) {
             let button = to_win(*slot);
@@ -218,25 +240,13 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
                     paint.layout.dpi,
                 );
             }
-            if !crate::render::fluent_glyphs::draw_fluent_glyph(
+            draw_overflow_glyph(
                 hdc,
                 overflow,
-                if paint.overflow_open {
-                    crate::render::fluent_glyphs::GLYPH_CHEVRON_DOWN
-                } else {
-                    crate::render::fluent_glyphs::GLYPH_CHEVRON_UP
-                },
                 paint.theme.foreground,
                 paint.layout.dpi,
-            ) {
-                draw_overflow_glyph(
-                    hdc,
-                    overflow,
-                    paint.theme.foreground,
-                    paint.layout.dpi,
-                    paint.overflow_open,
-                );
-            }
+                paint.overflow_open,
+            );
             hits.push((overflow, HitTarget::TrayOverflow));
         }
         if scene.system_pill.width() > 0 {
@@ -315,6 +325,29 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
         SelectObject(hdc, font.into());
         SetTextColor(hdc, COLORREF(paint.theme.foreground));
         hits.push((clock, HitTarget::Clock));
+
+        let show_desktop = to_win(scene.show_desktop);
+        if paint.hover == Some(HitTarget::ShowDesktop)
+            || paint.pressed == Some(HitTarget::ShowDesktop)
+        {
+            fill(
+                hdc,
+                &show_desktop,
+                if paint.pressed == Some(HitTarget::ShowDesktop) {
+                    paint.theme.pressed
+                } else {
+                    paint.theme.hover
+                },
+            );
+        }
+        let peek = RECT {
+            left: show_desktop.left,
+            top: show_desktop.top + scale_px(8, paint.layout.dpi),
+            right: show_desktop.left + 1,
+            bottom: show_desktop.bottom - scale_px(8, paint.layout.dpi),
+        };
+        fill(hdc, &peek, paint.theme.foreground);
+        hits.push((show_desktop, HitTarget::ShowDesktop));
 
         SelectObject(hdc, old);
         let _ = DeleteObject(font.into());
@@ -400,6 +433,7 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
             to_win(scene.search_icon),
             paint.theme.subtle,
             paint.dpi,
+            scale_px(START_GLYPH_STROKE, paint.dpi).max(2),
         );
         hits.push((search, HitTarget::Search));
 
@@ -909,7 +943,7 @@ fn paint_item_icon_ex(
 
 fn paint_start_mark(hdc: HDC, start: RECT, color: u32, dpi: u32) {
     let block = scale_px(TASKBAR_START_MARK, dpi);
-    let gap = scale_px(4, dpi);
+    let gap = scale_px(2, dpi);
     let size = (block - gap) / 2;
     let left = start.left + (start.right - start.left - block) / 2;
     let top = start.top + (start.bottom - start.top - block) / 2;
@@ -921,7 +955,7 @@ fn paint_start_mark(hdc: HDC, start: RECT, color: u32, dpi: u32) {
                 right: left + col * (size + gap) + size,
                 bottom: top + row * (size + gap) + size,
             };
-            fill_round(hdc, &cell, color, dpi);
+            fill_round_radius(hdc, &cell, color, dpi, 2);
         }
     }
 }
@@ -998,8 +1032,8 @@ fn draw_forward_chevron(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
     }
 }
 
-fn draw_search_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
-    let stroke = scale_px(START_GLYPH_STROKE, dpi).max(2);
+fn draw_search_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32, stroke: i32) {
+    let stroke = stroke.max(1);
     let cx = (rect.left + rect.right) / 2 - scale_px(1, dpi);
     let cy = (rect.top + rect.bottom) / 2 - scale_px(1, dpi);
     let radius = scale_px(6, dpi);
@@ -1027,11 +1061,47 @@ fn draw_search_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
     }
 }
 
+fn draw_task_view_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
+    let stroke = scale_px(START_GLYPH_STROKE, dpi).max(2);
+    let cx = (rect.left + rect.right) / 2;
+    let cy = (rect.top + rect.bottom) / 2;
+    let w = scale_px(12, dpi);
+    let h = scale_px(10, dpi);
+    let shift = scale_px(3, dpi);
+    unsafe {
+        let brush = GetStockObject(NULL_BRUSH);
+        let pen = CreatePen(PS_SOLID, stroke, COLORREF(color));
+        let old_brush = SelectObject(hdc, brush);
+        let old_pen = SelectObject(hdc, pen.into());
+        let _ = RoundRect(
+            hdc,
+            cx - w / 2 - shift,
+            cy - h / 2 - shift,
+            cx + w / 2 - shift,
+            cy + h / 2 - shift,
+            scale_px(2, dpi),
+            scale_px(2, dpi),
+        );
+        let _ = RoundRect(
+            hdc,
+            cx - w / 2 + shift,
+            cy - h / 2 + shift,
+            cx + w / 2 + shift,
+            cy + h / 2 + shift,
+            scale_px(2, dpi),
+            scale_px(2, dpi),
+        );
+        SelectObject(hdc, old_brush);
+        SelectObject(hdc, old_pen);
+        let _ = DeleteObject(pen.into());
+    }
+}
+
 fn draw_overflow_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32, open: bool) {
     let stroke = scale_px(START_GLYPH_STROKE, dpi).max(2);
     let cx = (rect.left + rect.right) / 2;
     let cy = (rect.top + rect.bottom) / 2;
-    let arm = scale_px(5, dpi);
+    let arm = scale_px(6, dpi);
     unsafe {
         let pen = CreatePen(PS_SOLID, stroke, COLORREF(color));
         let old = SelectObject(hdc, pen.into());

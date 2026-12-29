@@ -33,7 +33,9 @@ fn main() {
     println!("  \"subtle\": {},", palette.subtle);
     print_rect("start", scene.start);
     print_rect("search", scene.search);
+    print_rect("task_view", scene.task_view);
     print_rect("clock", scene.clock);
+    print_rect("show_desktop", scene.show_desktop);
     println!("  \"windows\": [");
     for (index, rect) in scene.windows.iter().enumerate() {
         let comma = if index + 1 == scene.windows.len() {

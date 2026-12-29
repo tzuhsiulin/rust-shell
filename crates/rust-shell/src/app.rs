@@ -28,7 +28,10 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Shutdown::{
     ExitWindowsEx, EWX_LOGOFF, EWX_REBOOT, EWX_SHUTDOWN, SHUTDOWN_REASON,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    SendInput, SetFocus, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+    VK_LWIN, VK_TAB,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetClientRect, GetMessageW, GetSystemMetrics, GetWindowTextLengthW, GetWindowTextW, HideCaret,
@@ -174,7 +177,7 @@ pub fn paint_taskbar(hwnd: HWND) {
                 hover: state.hover.clone(),
                 pressed: state.pressed.clone(),
                 icon_for: &|path| state.icons.get_sized(path, false),
-                tray: rust_shell_core::TraySpec::live(crate::tray::icons().len()),
+                tray: taskbar_tray_spec(),
                 overflow_open: crate::tray::overflow_open(),
             };
             gdi_paint_taskbar(hwnd, &paint)
@@ -335,6 +338,8 @@ pub fn taskbar_click(hwnd: HWND, x: i32, y: i32) {
     match target {
         Some(HitTarget::Start) => toggle_start(),
         Some(HitTarget::Search) => open_taskbar_search(),
+        Some(HitTarget::TaskView) => send_win_chord(VK_TAB.0),
+        Some(HitTarget::ShowDesktop) => send_win_chord(b'D' as u16),
         Some(HitTarget::Window(hwnd)) => activate_window(hwnd),
         Some(HitTarget::TrayApp(index)) => {
             crate::tray::forward(index, false, 0x0202);
@@ -360,7 +365,7 @@ pub fn taskbar_click(hwnd: HWND, x: i32, y: i32) {
                 rect.bottom - rect.top,
                 dpi,
                 &title_refs,
-                rust_shell_core::TraySpec::live(crate::tray::icons().len()),
+                taskbar_tray_spec(),
             );
             crate::tray::toggle_overflow(hwnd, scene.tray_overflow);
         }
@@ -379,6 +384,45 @@ pub fn taskbar_key(vk: u32) {
         VK_RETURN | VK_SPACE => toggle_start(),
         VK_ESCAPE => close_start(),
         _ => {}
+    }
+}
+
+fn taskbar_tray_spec() -> TraySpec {
+    if std::env::var("RUST_SHELL_PREVIEW_TRAY").ok().as_deref() == Some("1") {
+        TraySpec::preview()
+    } else {
+        TraySpec::live(crate::tray::icons().len())
+    }
+}
+
+fn send_win_chord(vk: u16) {
+    unsafe {
+        let inputs = [
+            keyboard_input(VK_LWIN.0, false),
+            keyboard_input(vk, false),
+            keyboard_input(vk, true),
+            keyboard_input(VK_LWIN.0, true),
+        ];
+        let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+fn keyboard_input(vk: u16, up: bool) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                wScan: 0,
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    Default::default()
+                },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
     }
 }
 
@@ -629,7 +673,7 @@ fn start_popup_origin(taskbar: HWND, dpi: u32, width: i32, height: i32) -> (i32,
         client.bottom - client.top,
         dpi,
         &title_refs,
-        TraySpec::live(crate::tray::icons().len()),
+        taskbar_tray_spec(),
     );
     let left = window.left
         + start_popup_left(
