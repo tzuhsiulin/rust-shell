@@ -43,6 +43,29 @@ def font(size: int):
     return ImageFont.load_default()
 
 
+ICON_COLORS = [
+    (0, 95, 184),
+    (16, 124, 16),
+    (196, 43, 28),
+    (136, 23, 152),
+    (0, 99, 117),
+    (202, 80, 16),
+    (73, 130, 5),
+    (0, 120, 212),
+]
+
+
+def draw_app_icon(draw: ImageDraw.ImageDraw, box: list[int], name: str) -> None:
+    left, top, right, bottom = box
+    color = ICON_COLORS[sum(ord(ch) for ch in name) % len(ICON_COLORS)]
+    radius = max(3, (right - left) // 6)
+    draw.rounded_rectangle(box, radius=radius, fill=color)
+    cx = (left + right) / 2
+    cy = (top + bottom) / 2
+    mark = max(4, (right - left) // 4)
+    draw.rounded_rectangle([cx - mark, cy - mark, cx + mark, cy + mark], radius=2, fill=(255, 255, 255))
+
+
 def draw_search_glyph(draw: ImageDraw.ImageDraw, box: list[int], color: tuple[int, int, int]) -> None:
     left, top, right, bottom = box
     cx = (left + right) // 2 - 1
@@ -161,8 +184,7 @@ def render_panel(
             selected = focus == f"item-{index}"
             draw.rounded_rectangle([left, top, left + 96, top + 80], radius=4, fill=hover if selected else bg)
             icon = [left + 28, top + 8, left + 68, top + 48]
-            draw.rounded_rectangle(icon, radius=4, fill=muted)
-            draw.text((left + 48, top + 28), name[0], fill=fg, font=body, anchor="mm")
+            draw_app_icon(draw, icon, name)
             draw.text((left + 48, top + 64), name, fill=fg, font=caption, anchor="mm")
         rows = (len(pinned) + 3) // 4
         y += rows * 80 + max(rows - 1, 0) * 8 + 16
@@ -180,8 +202,7 @@ def render_panel(
             if selected:
                 draw.rounded_rectangle(row, radius=4, fill=hover)
             icon_left = left + 28
-            draw.rounded_rectangle([icon_left, top + 8, icon_left + 24, top + 32], radius=4, fill=muted)
-            draw.text((icon_left + 12, top + 20), name[0], fill=fg, font=caption, anchor="mm")
+            draw_app_icon(draw, [icon_left, top + 8, icon_left + 24, top + 32], name)
             draw.text((left + 60, top + 20), name, fill=fg, font=body, anchor="lm")
             visible += 1
         y += ((len(recommended) + 1) // 2) * 40 + 12
@@ -251,8 +272,7 @@ def render_panel(
                 for name in names:
                     if y + 40 > height - 56 - 8:
                         break
-                    draw.rounded_rectangle([28, y + 8, 52, y + 32], radius=4, fill=muted)
-                    draw.text((40, y + 20), name[0], fill=fg, font=caption, anchor="mm")
+                    draw_app_icon(draw, [28, y + 8, 52, y + 32], name)
                     draw.text((64, y + 20), name, fill=fg, font=body, anchor="lm")
                     y += 40
             if scrollbar != "hidden":
@@ -272,8 +292,7 @@ def render_panel(
             row = [16, y, 464, y + 40]
             if selected:
                 draw.rounded_rectangle(row, radius=4, fill=hover)
-            draw.rounded_rectangle([28, y + 8, 52, y + 32], radius=4, fill=muted)
-            draw.text((40, y + 20), name[0], fill=fg, font=caption, anchor="mm")
+            draw_app_icon(draw, [28, y + 8, 52, y + 32], name)
             draw.text((64, y + 20), name, fill=fg, font=body, anchor="lm")
             y += 40
             visible += 1

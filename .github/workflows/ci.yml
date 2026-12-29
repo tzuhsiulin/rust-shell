@@ -23,6 +23,15 @@ jobs:
         run: cargo test --workspace --locked
       - name: Release build
         run: cargo build --workspace --release --locked
+      - name: Prove Start icon extraction
+        shell: pwsh
+        run: powershell -File scripts/ci-windows-start-icons.ps1
+      - name: Upload Start icon proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: start-icon-proof
+          path: ${{ runner.temp }}/start-icon-proof
+          if-no-files-found: error
       - name: Perf budgets
         run: powershell -File scripts/ci-windows-perf.ps1 -Runs 5 -Label current
       - name: Measure PR 21 cold start
