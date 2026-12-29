@@ -211,6 +211,11 @@ pub struct StartScene {
     pub items: Vec<Rect>,
     pub all_apps: Rect,
     pub back: Rect,
+    pub groups: Vec<Rect>,
+    pub scrollbar_track: Rect,
+    pub scrollbar_thumb: Rect,
+    pub jump_panel: Rect,
+    pub jump_keys: Vec<Rect>,
     pub footer: Rect,
     pub user: Rect,
     pub power: Rect,
@@ -246,13 +251,6 @@ pub fn start_popup_height(
         .items
         .last()
         .map(|rect| rect.bottom)
-        .or_else(|| {
-            if scene.all_apps.height() > 0 {
-                Some(scene.all_apps.bottom)
-            } else {
-                None
-            }
-        })
         .or(scene.recommended.last().map(|rect| rect.bottom))
         .or(scene.pinned.last().map(|rect| rect.bottom))
         .unwrap_or(scene.search.bottom);
@@ -262,7 +260,7 @@ pub fn start_popup_height(
         .max(scale_px(192, dpi))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StartView {
     pub pinned_count: usize,
     pub recommended_count: usize,
@@ -270,6 +268,18 @@ pub struct StartView {
     pub power_open: bool,
     pub all_apps: bool,
     pub scroll: i32,
+    pub jump_open: bool,
+    pub rows: Vec<crate::all_apps::AllAppsRow>,
+}
+
+pub fn pinned_icon_left(tile: Rect, dpi: u32) -> i32 {
+    tile.left + (tile.width() - scale_px(crate::tokens::START_TILE_ICON, dpi)) / 2
+}
+
+pub fn recommended_icon_left(row: Rect, dpi: u32) -> i32 {
+    row.left
+        + (scale_px(crate::tokens::START_TILE, dpi) - scale_px(crate::tokens::START_TILE_ICON, dpi))
+            / 2
 }
 
 pub fn start_scene(width: i32, height: i32, dpi: u32, view: StartView) -> StartScene {
@@ -280,6 +290,8 @@ pub fn start_scene(width: i32, height: i32, dpi: u32, view: StartView) -> StartS
         power_open,
         all_apps,
         scroll,
+        jump_open,
+        rows,
     } = view;
     use crate::tokens::{
         START_FOOTER, START_FOOTER_HIT, START_LIST_ROW, START_PINNED_COLS, START_TILE,
@@ -421,8 +433,8 @@ pub fn start_scene(width: i32, height: i32, dpi: u32, view: StartView) -> StartS
     let back = Rect {
         left: pad,
         top: y,
-        right: pad + scale_px(72, dpi),
-        bottom: y + scale_px(TYPE_CAPTION + 8, dpi),
+        right: pad + scale_px(88, dpi),
+        bottom: y + scale_px(32, dpi),
     };
     let list_label = Rect {
         left: if all_apps {
@@ -432,34 +444,121 @@ pub fn start_scene(width: i32, height: i32, dpi: u32, view: StartView) -> StartS
         },
         top: y,
         right: width - pad,
-        bottom: y + scale_px(TYPE_CAPTION + 8, dpi),
+        bottom: y + scale_px(32, dpi),
+    };
+    let pill_w = scale_px(136, dpi);
+    let pill_h = scale_px(32, dpi);
+    let pill_anchor = if pinned_count > 0 {
+        pinned_label
+    } else {
+        recommended_label
     };
     let all_apps_button = Rect {
-        left: pad,
-        top: y,
+        left: width - pad - pill_w,
+        top: pill_anchor.top + (pill_anchor.height() - pill_h) / 2,
         right: width - pad,
-        bottom: y + row_h,
+        bottom: pill_anchor.top + (pill_anchor.height() - pill_h) / 2 + pill_h,
     };
     let show_all_apps_button = !all_apps && pinned_count + recommended_count > 0;
-    if show_all_apps_button {
-        y = all_apps_button.bottom + scale_px(4, dpi);
-    } else if list_count > 0 || all_apps {
+    if list_count > 0 || all_apps {
         y = list_label.bottom + scale_px(4, dpi);
     }
-    let list_cols = 1;
-    let list_w = width - pad * 2;
+    let list_w = width - pad * 2 - scale_px(8, dpi);
     let mut items = Vec::new();
-    if all_apps || pinned_count == 0 {
+    let mut groups = Vec::new();
+    let header_h = scale_px(28, dpi);
+    let list_top = y;
+    if all_apps && !rows.is_empty() {
+        let mut cursor = y - scroll;
+        for row in &rows {
+            match row {
+                crate::all_apps::AllAppsRow::Header(_) => {
+                    groups.push(Rect {
+                        left: pad,
+                        top: cursor,
+                        right: pad + list_w,
+                        bottom: cursor + header_h,
+                    });
+                    cursor += header_h;
+                }
+                crate::all_apps::AllAppsRow::App(_) => {
+                    items.push(Rect {
+                        left: pad,
+                        top: cursor,
+                        right: pad + list_w,
+                        bottom: cursor + row_h,
+                    });
+                    cursor += row_h;
+                }
+            }
+        }
+    } else if all_apps || pinned_count == 0 {
         for index in 0..list_count {
-            let col = (index as i32) % list_cols;
-            let row = (index as i32) / list_cols;
-            let top = y + row * row_h - scroll;
-            let left = pad + col * (list_w + gap);
+            let top = y + index as i32 * row_h - scroll;
             items.push(Rect {
+                left: pad,
+                top,
+                right: pad + list_w,
+                bottom: top + row_h,
+            });
+        }
+    }
+    let content_h = if all_apps && !rows.is_empty() {
+        rows.iter()
+            .map(|row| match row {
+                crate::all_apps::AllAppsRow::Header(_) => header_h,
+                crate::all_apps::AllAppsRow::App(_) => row_h,
+            })
+            .sum()
+    } else {
+        list_count as i32 * row_h
+    };
+    let viewport_h = (footer.top - list_top).max(1);
+    let track = Rect {
+        left: width - pad + scale_px(4, dpi),
+        top: list_top,
+        right: width - scale_px(8, dpi),
+        bottom: footer.top - scale_px(8, dpi),
+    };
+    let thumb_h = if content_h <= viewport_h {
+        0
+    } else {
+        (track.height() * viewport_h / content_h).max(scale_px(24, dpi))
+    };
+    let max_scroll = (content_h - viewport_h).max(1);
+    let thumb_top = if thumb_h == 0 {
+        track.top
+    } else {
+        track.top + (track.height() - thumb_h) * scroll / max_scroll
+    };
+    let thumb = Rect {
+        left: track.left,
+        top: thumb_top,
+        right: track.right,
+        bottom: thumb_top + thumb_h,
+    };
+    let jump_keys_list = crate::all_apps::jump_keys(&crate::all_apps::all_apps_groups(&rows));
+    let jump_cols = 8;
+    let jump_key = scale_px(32, dpi);
+    let jump_rows = ((jump_keys_list.len() as i32) + jump_cols - 1) / jump_cols;
+    let jump_panel = Rect {
+        left: pad,
+        top: list_top,
+        right: width - pad,
+        bottom: list_top + scale_px(16, dpi) + jump_rows * jump_key,
+    };
+    let mut jump_key_rects = Vec::new();
+    if jump_open {
+        for index in 0..jump_keys_list.len() {
+            let col = (index as i32) % jump_cols;
+            let row = (index as i32) / jump_cols;
+            let left = jump_panel.left + scale_px(8, dpi) + col * jump_key;
+            let top = jump_panel.top + scale_px(8, dpi) + row * jump_key;
+            jump_key_rects.push(Rect {
                 left,
                 top,
-                right: left + list_w,
-                bottom: top + row_h,
+                right: left + jump_key - scale_px(4, dpi),
+                bottom: top + jump_key - scale_px(4, dpi),
             });
         }
     }
@@ -492,6 +591,38 @@ pub fn start_scene(width: i32, height: i32, dpi: u32, view: StartView) -> StartS
                 bottom: 0,
             }
         },
+        groups,
+        scrollbar_track: if all_apps && thumb_h > 0 {
+            track
+        } else {
+            Rect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            }
+        },
+        scrollbar_thumb: if all_apps && thumb_h > 0 {
+            thumb
+        } else {
+            Rect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            }
+        },
+        jump_panel: if jump_open {
+            jump_panel
+        } else {
+            Rect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            }
+        },
+        jump_keys: jump_key_rects,
         footer,
         user,
         power,
@@ -622,11 +753,17 @@ mod tests {
         assert!(scene.recommended[1].left > scene.recommended[0].right);
         assert!(scene.items.is_empty());
         assert!(scene.all_apps.height() > 0);
+        assert!(scene.all_apps.right <= 480 - 16);
+        assert!(scene.all_apps.left > scene.pinned_label.left + 80);
+        assert_eq!(
+            recommended_icon_left(scene.recommended[0], 96),
+            pinned_icon_left(scene.pinned[0], 96)
+        );
         assert_eq!(scene.pinned[0].height(), 80);
         assert!(scene.pinned[0].top >= scene.search.bottom + 16);
         assert!(scene.recommended[0].top > scene.pinned.last().unwrap().bottom);
-        assert!(scene.all_apps.top > scene.recommended.last().unwrap().bottom);
-        assert!(scene.footer.top > scene.all_apps.bottom);
+        assert!(scene.all_apps.bottom <= scene.pinned[0].top);
+        assert!(scene.footer.top > scene.recommended.last().unwrap().bottom);
         assert_eq!(scene.power.height(), 40);
         assert_eq!(scene.user.height(), 40);
         assert_eq!(scene.power_menu.height(), 0);
@@ -699,6 +836,31 @@ mod tests {
     }
 
     #[test]
+    fn all_apps_groups_headers_and_jump_keys() {
+        let names = ["Microsoft Store", "WordPad", "記事本", "設定"];
+        let mut visible = vec![0, 1, 2, 3];
+        crate::all_apps::sort_all_apps_indices(&names, &mut visible);
+        let rows = crate::all_apps::all_apps_rows(&names, &visible);
+        let scene = start_scene(
+            480,
+            640,
+            96,
+            StartView {
+                list_count: 4,
+                all_apps: true,
+                jump_open: true,
+                rows,
+                ..StartView::default()
+            },
+        );
+        assert_eq!(scene.groups.len(), 4);
+        assert_eq!(scene.items.len(), 4);
+        assert!(scene.back.height() >= 32);
+        assert!(!scene.jump_keys.is_empty());
+        assert!(scene.groups[0].top >= scene.back.bottom);
+    }
+
+    #[test]
     fn short_browse_lists_shrink_the_panel() {
         let tall = start_popup_height(96, 12, 4, 8, false);
         let short = start_popup_height(96, 8, 0, 0, false);
@@ -715,7 +877,7 @@ mod tests {
                 ..StartView::default()
             },
         );
-        let gap = scene.footer.top - scene.all_apps.bottom;
-        assert!(gap <= 24);
+        let gap = scene.footer.top - scene.pinned.last().unwrap().bottom;
+        assert!(gap <= 32);
     }
 }

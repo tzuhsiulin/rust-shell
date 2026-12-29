@@ -12,8 +12,9 @@ use crate::taskbar;
 use crate::theme::{apply_fluent_chrome, effect_settings, Theme};
 use crate::window_list::{activate_window, enumerate_task_windows, TaskWindow};
 use rust_shell_core::{
-    filter_start_indices, scale_px, sort_start_indices, split_start_browse, start_popup_height,
-    start_scene, EffectsLayer, StartFocus, StartView, TaskbarLayout, START_WIDTH,
+    all_apps_rows, filter_start_indices, jump_keys, scale_px, sort_all_apps_indices,
+    sort_start_indices, split_start_browse, start_popup_height, start_scene, AllAppsRow,
+    EffectsLayer, StartFocus, StartView, TaskbarLayout, START_WIDTH,
 };
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -59,6 +60,7 @@ struct AppState {
     start_pressed: Option<HitTarget>,
     power_open: bool,
     all_apps: bool,
+    jump_open: bool,
     start_scroll: i32,
     start_scroll_target: i32,
     user_name: String,
@@ -416,6 +418,7 @@ fn open_start() -> windows::core::Result<()> {
             state.start_focus = StartFocus::Search;
             state.power_open = false;
             state.all_apps = false;
+            state.jump_open = false;
             state.start_scroll = 0;
             state.start_scroll_target = 0;
             state.start_hover = None;
@@ -540,7 +543,9 @@ fn refresh_start_visible(state: &mut AppState) {
         .map(|item| item.name.as_str())
         .collect();
     state.start_visible = filter_start_indices(&names, &state.start_query);
-    if state.all_apps || !state.start_query.trim().is_empty() {
+    if state.all_apps && state.start_query.trim().is_empty() {
+        sort_all_apps_indices(&names, &mut state.start_visible);
+    } else if !state.start_query.trim().is_empty() {
         sort_start_indices(&names, &mut state.start_visible);
     }
     if let StartFocus::Item(index) = state.start_focus {
@@ -619,6 +624,16 @@ unsafe extern "system" fn start_proc(
                 if state.icons.drain() {
                     request_start_icons(&mut state);
                 }
+                let names: Vec<&str> = state
+                    .start_items
+                    .iter()
+                    .map(|item| item.name.as_str())
+                    .collect();
+                let rows = if state.all_apps && state.start_query.trim().is_empty() {
+                    all_apps_rows(&names, &state.start_visible)
+                } else {
+                    Vec::new()
+                };
                 let hits = {
                     let icon_for = |path: &std::path::Path| state.icons.get(path);
                     let paint = StartPaint {
@@ -633,6 +648,8 @@ unsafe extern "system" fn start_proc(
                         power_open: state.power_open,
                         all_apps: state.all_apps,
                         scroll: state.start_scroll,
+                        jump_open: state.jump_open,
+                        rows: &rows,
                         user_name: &state.user_name,
                         icon_for: &icon_for,
                     };
@@ -737,6 +754,7 @@ fn start_click(x: i32, y: i32) {
             STATE.with(|state| {
                 let mut state = state.borrow_mut();
                 state.all_apps = true;
+                state.jump_open = false;
                 state.start_scroll = 0;
                 state.start_scroll_target = 0;
                 state.start_focus = StartFocus::Item(0);
@@ -754,6 +772,7 @@ fn start_click(x: i32, y: i32) {
             STATE.with(|state| {
                 let mut state = state.borrow_mut();
                 state.all_apps = false;
+                state.jump_open = false;
                 state.start_scroll = 0;
                 state.start_scroll_target = 0;
                 state.start_focus = StartFocus::AllApps;
@@ -764,6 +783,35 @@ fn start_click(x: i32, y: i32) {
                 let start = state.borrow().start;
                 if start != 0 {
                     invalidate(HWND(start as *mut _));
+                }
+            });
+        }
+        Some(HitTarget::GroupHeader(_)) => {
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                state.jump_open = true;
+                if state.start != 0 {
+                    invalidate(HWND(state.start as *mut _));
+                }
+            });
+        }
+        Some(HitTarget::JumpKey(index)) => {
+            STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                let names: Vec<&str> = state
+                    .start_items
+                    .iter()
+                    .map(|item| item.name.as_str())
+                    .collect();
+                let rows = all_apps_rows(&names, &state.start_visible);
+                let keys = jump_keys(&rust_shell_core::all_apps_groups(&rows));
+                if let Some(group) = keys.get(index).copied() {
+                    state.start_scroll = scroll_to_group(&rows, group);
+                    state.start_scroll_target = state.start_scroll;
+                }
+                state.jump_open = false;
+                if state.start != 0 {
+                    invalidate(HWND(state.start as *mut _));
                 }
             });
         }
@@ -832,8 +880,17 @@ fn start_key(vk: u32) {
     const VK_NEXT: u32 = 0x22;
     match vk {
         VK_ESCAPE => {
-            let all_apps = STATE.with(|state| state.borrow().all_apps);
-            if all_apps {
+            let (all_apps, jump_open) =
+                STATE.with(|state| (state.borrow().all_apps, state.borrow().jump_open));
+            if jump_open {
+                STATE.with(|state| {
+                    let mut state = state.borrow_mut();
+                    state.jump_open = false;
+                    if state.start != 0 {
+                        invalidate(HWND(state.start as *mut _));
+                    }
+                });
+            } else if all_apps {
                 start_click_target(HitTarget::Back);
             } else {
                 close_start();
@@ -993,12 +1050,25 @@ fn launch_visible_item(index: usize) {
     close_start();
 }
 
+fn scroll_to_group(rows: &[AllAppsRow], group: rust_shell_core::AllAppsGroup) -> i32 {
+    let mut y = 0;
+    for row in rows {
+        match row {
+            AllAppsRow::Header(current) if *current == group => return y,
+            AllAppsRow::Header(_) => y += 28,
+            AllAppsRow::App(_) => y += 40,
+        }
+    }
+    0
+}
+
 fn start_click_target(target: HitTarget) {
     match target {
         HitTarget::AllApps => {
             STATE.with(|state| {
                 let mut state = state.borrow_mut();
                 state.all_apps = true;
+                state.jump_open = false;
                 state.start_scroll = 0;
                 state.start_scroll_target = 0;
                 state.start_focus = StartFocus::Item(0);
@@ -1016,6 +1086,7 @@ fn start_click_target(target: HitTarget) {
             STATE.with(|state| {
                 let mut state = state.borrow_mut();
                 state.all_apps = false;
+                state.jump_open = false;
                 state.start_scroll = 0;
                 state.start_scroll_target = 0;
                 state.start_focus = StartFocus::AllApps;

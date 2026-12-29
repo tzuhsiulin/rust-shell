@@ -59,6 +59,27 @@ def draw_power_glyph(draw: ImageDraw.ImageDraw, box: list[int], color: tuple[int
     draw.line([(cx, cy - 9), (cx, cy - 1)], fill=color, width=2)
 
 
+ZHUYIN = {
+    "記": "ㄐ", "設": "ㄕ", "檔": "ㄉ", "小": "ㄒ", "終": "ㄓ", "相": "ㄒ", "時": "ㄕ",
+    "郵": "ㄧ", "行": "ㄒ", "工": "ㄍ", "控": "ㄎ", "命": "ㄇ", "錄": "ㄌ", "剪": "ㄐ",
+    "步": "ㄅ", "畫": "ㄏ", "字": "ㄗ", "遠": "ㄩ", "磁": "ㄘ", "資": "ㄗ",
+}
+
+
+def group_all_apps(names: list[str]) -> list[tuple[str, list[str]]]:
+    buckets: dict[str, list[str]] = {}
+    for name in names:
+        first = name[0]
+        if first.isascii() and first.isalpha():
+            key = first.upper()
+        else:
+            key = ZHUYIN.get(first, "#")
+        buckets.setdefault(key, []).append(name)
+    latin = sorted((key, buckets[key]) for key in buckets if key.isascii())
+    zhuyin = [(key, buckets[key]) for key in buckets if not key.isascii()]
+    return latin + zhuyin
+
+
 def panel_metrics(query: str) -> tuple[int, list[str], list[str], list[str]]:
     searching = bool(query)
     items = [name for name in APPS if (not searching) or query.lower() in name.lower() or query in name]
@@ -79,8 +100,6 @@ def panel_metrics(query: str) -> tuple[int, list[str], list[str], list[str]]:
         y += 20 + 4 + rec_rows * 40 + 12
     if searching and listed:
         y += 20 + 4 + len(listed) * 40
-    elif pinned or recommended:
-        y += 40
     height = min(640, max(192, y + 16 + 56))
     return height, pinned, recommended, listed
 
@@ -93,11 +112,11 @@ def render_panel(dark: bool, query: str, focus: str, power_open: bool, all_apps:
         height = 640
         listed = sorted(APPS, key=str.lower)
         pinned, recommended = [], []
-    bg = (36, 36, 40) if dark else (236, 238, 241)
+    bg = (32, 32, 32) if dark else (243, 243, 243)
     fg = (243, 243, 243) if dark else (26, 26, 26)
-    muted = (52, 52, 58) if dark else (226, 228, 232)
-    hover = (68, 68, 74) if dark else (214, 216, 220)
-    subtle = (180, 180, 180) if dark else (96, 96, 96)
+    muted = (45, 45, 45) if dark else (229, 229, 229)
+    hover = (62, 62, 62) if dark else (218, 218, 218)
+    subtle = (200, 200, 200) if dark else (96, 96, 96)
     accent = (96, 165, 250) if dark else (0, 95, 184)
     stroke = (92, 92, 98) if dark else (188, 190, 196)
     image = Image.new("RGBA", (width, height), (*bg, 255))
@@ -113,6 +132,10 @@ def render_panel(dark: bool, query: str, focus: str, power_open: bool, all_apps:
     visible = 0
     if pinned:
         draw.text((16, y), "已釘選", fill=subtle, font=caption)
+        pill = [328, y - 4, 464, y + 28]
+        draw.rounded_rectangle(pill, radius=16, fill=hover if focus == "all-apps" else muted)
+        draw.text((344, y + 12), "所有應用程式", fill=fg, font=caption, anchor="lm")
+        draw.line([(444, y + 6), (450, y + 12), (444, y + 18)], fill=fg, width=2)
         y += 28
         for index, name in enumerate(pinned):
             col, row = index % 4, index // 4
@@ -139,24 +162,35 @@ def render_panel(dark: bool, query: str, focus: str, power_open: bool, all_apps:
             row = [left, top, left + rec_w, top + 40]
             if selected:
                 draw.rounded_rectangle(row, radius=4, fill=hover)
-            icon_left = left + 36
+            icon_left = left + 28
             draw.rounded_rectangle([icon_left, top + 8, icon_left + 24, top + 32], radius=4, fill=muted)
             draw.text((icon_left + 12, top + 20), name[0], fill=fg, font=caption, anchor="mm")
-            draw.text((left + 68, top + 20), name, fill=fg, font=body, anchor="lm")
+            draw.text((left + 60, top + 20), name, fill=fg, font=body, anchor="lm")
             visible += 1
         y += ((len(recommended) + 1) // 2) * 40 + 12
     if all_apps:
-        draw.text((16, y), "返回", fill=subtle, font=caption)
-        draw.text((72, y), "所有應用程式", fill=subtle, font=caption)
-        y += 24
-        for name in listed:
-            if y + 40 > height - 56 - 8:
+        draw.rounded_rectangle([16, y, 104, y + 32], radius=4, fill=hover if focus == "back" else bg)
+        draw.line([(28, y + 10), (22, y + 16), (28, y + 22)], fill=fg, width=2)
+        draw.text((36, y + 16), "返回", fill=fg, font=body, anchor="lm")
+        draw.text((112, y + 16), "所有應用程式", fill=subtle, font=caption, anchor="lm")
+        y += 36
+        grouped = group_all_apps(listed)
+        content_top = y
+        for header, names in grouped:
+            if y + 28 > height - 56 - 8:
                 break
-            row = [16, y, 464, y + 40]
-            draw.rounded_rectangle([28, y + 8, 52, y + 32], radius=4, fill=muted)
-            draw.text((40, y + 20), name[0], fill=fg, font=caption, anchor="mm")
-            draw.text((64, y + 20), name, fill=fg, font=body, anchor="lm")
-            y += 40
+            draw.text((24, y + 14), header, fill=subtle, font=caption, anchor="lm")
+            y += 28
+            for name in names:
+                if y + 40 > height - 56 - 8:
+                    break
+                draw.rounded_rectangle([28, y + 8, 52, y + 32], radius=4, fill=muted)
+                draw.text((40, y + 20), name[0], fill=fg, font=caption, anchor="mm")
+                draw.text((64, y + 20), name, fill=fg, font=body, anchor="lm")
+                y += 40
+        track = [468, content_top, 472, height - 64]
+        draw.rounded_rectangle(track, radius=2, fill=muted)
+        draw.rounded_rectangle([468, content_top, 472, content_top + 80], radius=2, fill=subtle)
     elif searching and listed:
         draw.text((16, y), "搜尋結果", fill=subtle, font=caption)
         y += 24
@@ -172,9 +206,6 @@ def render_panel(dark: bool, query: str, focus: str, power_open: bool, all_apps:
             draw.text((64, y + 20), name, fill=fg, font=body, anchor="lm")
             y += 40
             visible += 1
-    elif pinned or recommended:
-        draw.rounded_rectangle([16, y, 464, y + 40], radius=4, fill=hover if focus == "all-apps" else bg)
-        draw.text((28, y + 20), "所有應用程式", fill=fg, font=body, anchor="lm")
     footer_top = height - 56
     draw.rectangle([0, footer_top, width, height], fill=muted)
     hit_top = footer_top + 8
@@ -289,8 +320,8 @@ def main() -> int:
         ("start-dark.png", True, "", "search", False),
         ("start-search.png", False, "設", "item-0", False),
         ("start-power-menu.png", True, "", "shutdown", True),
-        ("start-all-apps.png", False, "", "search", False),
-        ("start-all-apps-dark.png", True, "", "search", False),
+        ("start-all-apps.png", False, "", "back", False),
+        ("start-all-apps-dark.png", True, "", "back", False),
     ]
     for name, dark, query, focus, power_open in shots:
         render(out / name, dark, query, focus, power_open, all_apps=name.startswith("start-all-apps"))

@@ -83,7 +83,7 @@ impl Palette {
             muted: rgb(45, 45, 45),
             hover: rgb(62, 62, 62),
             pressed: rgb(72, 72, 72),
-            subtle: rgb(180, 180, 180),
+            subtle: rgb(200, 200, 200),
         }
     }
 
@@ -102,6 +102,24 @@ pub fn rgb(r: u8, g: u8, b: u8) -> u32 {
 
 pub fn scaled_radius(dpi: u32) -> i32 {
     scale_px(RADIUS_CONTROL, dpi)
+}
+
+pub fn contrast_ratio(foreground: u32, background: u32) -> f32 {
+    let lighter = relative_luminance(foreground).max(relative_luminance(background));
+    let darker = relative_luminance(foreground).min(relative_luminance(background));
+    (lighter + 0.05) / (darker + 0.05)
+}
+
+fn relative_luminance(color: u32) -> f32 {
+    let channel = |shift: u32| {
+        let value = ((color >> shift) & 255) as f32 / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(0) + 0.7152 * channel(8) + 0.0722 * channel(16)
 }
 
 #[cfg(test)]
@@ -143,5 +161,9 @@ mod tests {
         assert_ne!(light.background, light.foreground);
         assert_ne!(dark.background, dark.foreground);
         assert_ne!(light.accent, dark.accent);
+        assert!(contrast_ratio(light.subtle, light.background) >= 4.5);
+        assert!(contrast_ratio(dark.subtle, dark.background) >= 4.5);
+        assert!(contrast_ratio(light.foreground, light.background) >= 4.5);
+        assert!(contrast_ratio(dark.foreground, dark.background) >= 4.5);
     }
 }

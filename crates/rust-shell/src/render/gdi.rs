@@ -34,6 +34,8 @@ pub enum HitTarget {
     TrayApp(usize),
     TraySystem(TrayGlyph),
     TrayOverflow,
+    GroupHeader(usize),
+    JumpKey(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +57,8 @@ pub struct StartPaint<'a> {
     pub power_open: bool,
     pub all_apps: bool,
     pub scroll: i32,
+    pub jump_open: bool,
+    pub rows: &'a [rust_shell_core::AllAppsRow],
     pub user_name: &'a str,
     pub icon_for: &'a dyn Fn(&std::path::Path) -> Option<isize>,
 }
@@ -288,6 +292,8 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
                 power_open: paint.power_open,
                 all_apps,
                 scroll: paint.scroll,
+                jump_open: paint.jump_open,
+                rows: paint.rows.to_vec(),
             },
         );
 
@@ -308,7 +314,7 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
         let search = to_win(scene.search);
         fill_round(hdc, &search, paint.theme.muted, paint.dpi);
         if paint.focus == StartFocus::Search {
-            stroke_round_rect(hdc, &search, paint.theme.accent, paint.dpi, 4);
+            stroke_round_rect_width(hdc, &search, paint.theme.accent, paint.dpi, 4, 2);
         }
         draw_search_glyph(
             hdc,
@@ -319,18 +325,105 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
         hits.push((search, HitTarget::Search));
 
         if all_apps {
+            let back = to_win(scene.back);
+            let back_fill = if paint.pressed.as_ref() == Some(&HitTarget::Back) {
+                paint.theme.pressed
+            } else if paint.focus == StartFocus::Back
+                || paint.hover.as_ref() == Some(&HitTarget::Back)
+            {
+                paint.theme.hover
+            } else {
+                paint.theme.background
+            };
+            if back_fill != paint.theme.background {
+                fill_round(hdc, &back, back_fill, paint.dpi);
+            }
+            draw_back_chevron(hdc, back, paint.theme.foreground, paint.dpi);
+            let mut back_label = back;
+            back_label.left += scale_px(20, paint.dpi);
+            SetTextColor(hdc, COLORREF(paint.theme.foreground));
+            draw_label(hdc, back_label, "返回", false);
+            hits.push((back, HitTarget::Back));
             SelectObject(hdc, caption.into());
             SetTextColor(hdc, COLORREF(paint.theme.subtle));
-            draw_label(hdc, to_win(scene.back), "返回", false);
-            hits.push((to_win(scene.back), HitTarget::Back));
             draw_label(hdc, to_win(scene.list_label), "所有應用程式", false);
             SelectObject(hdc, body.into());
             SetTextColor(hdc, COLORREF(paint.theme.foreground));
-            for (list_index, slot) in scene.items.iter().enumerate() {
-                if slot.bottom < scene.search.bottom || slot.top > scene.footer.top {
-                    continue;
+            if paint.jump_open {
+                fill_round(hdc, &to_win(scene.jump_panel), paint.theme.muted, paint.dpi);
+                let keys =
+                    rust_shell_core::jump_keys(&rust_shell_core::all_apps_groups(paint.rows));
+                for (index, slot) in scene.jump_keys.iter().enumerate() {
+                    let key = to_win(*slot);
+                    let present = keys
+                        .get(index)
+                        .map(|group| rust_shell_core::all_apps_groups(paint.rows).contains(group))
+                        .unwrap_or(false);
+                    if paint.hover == Some(HitTarget::JumpKey(index)) {
+                        fill_round(hdc, &key, paint.theme.hover, paint.dpi);
+                    }
+                    SetTextColor(
+                        hdc,
+                        COLORREF(if present {
+                            paint.theme.foreground
+                        } else {
+                            paint.theme.subtle
+                        }),
+                    );
+                    if let Some(group) = keys.get(index) {
+                        draw_label(hdc, key, &group.label(), true);
+                    }
+                    hits.push((key, HitTarget::JumpKey(index)));
                 }
-                paint_start_row(hdc, paint, &mut hits, *slot, list_index, paint.dpi);
+            } else {
+                let mut header_index = 0usize;
+                let mut item_index = 0usize;
+                for row in paint.rows {
+                    match row {
+                        rust_shell_core::AllAppsRow::Header(group) => {
+                            if let Some(slot) = scene.groups.get(header_index) {
+                                if slot.bottom >= scene.search.bottom
+                                    && slot.top <= scene.footer.top
+                                {
+                                    SelectObject(hdc, caption.into());
+                                    SetTextColor(hdc, COLORREF(paint.theme.subtle));
+                                    let mut label = to_win(*slot);
+                                    label.left += scale_px(8, paint.dpi);
+                                    draw_label(hdc, label, &group.label(), false);
+                                    hits.push((
+                                        to_win(*slot),
+                                        HitTarget::GroupHeader(header_index),
+                                    ));
+                                }
+                            }
+                            header_index += 1;
+                        }
+                        rust_shell_core::AllAppsRow::App(visible_index) => {
+                            if let Some(slot) = scene.items.get(item_index) {
+                                if slot.bottom >= scene.search.bottom
+                                    && slot.top <= scene.footer.top
+                                {
+                                    paint_start_row(
+                                        hdc,
+                                        paint,
+                                        &mut hits,
+                                        *slot,
+                                        *visible_index,
+                                        paint.dpi,
+                                    );
+                                }
+                            }
+                            item_index += 1;
+                        }
+                    }
+                }
+                if scene.scrollbar_thumb.height() > 0 {
+                    fill(
+                        hdc,
+                        &to_win(scene.scrollbar_thumb),
+                        mix(paint.theme.background, paint.theme.subtle, 96),
+                    );
+                }
             }
         }
 
@@ -397,7 +490,9 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
             SetTextColor(hdc, COLORREF(paint.theme.foreground));
             let mut label = button;
             label.left += scale_px(12, paint.dpi);
+            label.right -= scale_px(20, paint.dpi);
             draw_label(hdc, label, "所有應用程式", false);
+            draw_forward_chevron(hdc, button, paint.theme.foreground, paint.dpi);
             hits.push((button, HitTarget::AllApps));
         }
 
@@ -545,7 +640,7 @@ fn paint_start_row_aligned(
     let mut label = row;
     label.left += if align_pinned {
         (scale_px(96, dpi) - scale_px(START_TILE_ICON, dpi)) / 2
-            + scale_px(START_TILE_ICON, dpi)
+            + scale_px(24, dpi)
             + scale_px(8, dpi)
     } else {
         scale_px(44, dpi)
@@ -591,9 +686,7 @@ fn paint_item_icon_ex(
     let left = if tile {
         slot.left + (slot.right - slot.left - size) / 2
     } else if align_pinned {
-        slot.left
-            + (scale_px(96, dpi) - scale_px(START_TILE_ICON, dpi)) / 2
-            + (scale_px(START_TILE_ICON, dpi) - size) / 2
+        slot.left + (scale_px(96, dpi) - scale_px(START_TILE_ICON, dpi)) / 2
     } else {
         slot.left + scale_px(12, dpi)
     };
@@ -688,6 +781,38 @@ fn to_win(rect: Rect) -> RECT {
         top: rect.top,
         right: rect.right,
         bottom: rect.bottom,
+    }
+}
+
+fn draw_back_chevron(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
+    let stroke = scale_px(START_GLYPH_STROKE, dpi).max(2);
+    let cx = rect.left + scale_px(12, dpi);
+    let cy = (rect.top + rect.bottom) / 2;
+    let arm = scale_px(5, dpi);
+    unsafe {
+        let pen = CreatePen(PS_SOLID, stroke, COLORREF(color));
+        let old = SelectObject(hdc, pen.into());
+        let _ = MoveToEx(hdc, cx + arm / 2, cy - arm, None);
+        let _ = LineTo(hdc, cx - arm / 2, cy);
+        let _ = LineTo(hdc, cx + arm / 2, cy + arm);
+        SelectObject(hdc, old);
+        let _ = DeleteObject(pen.into());
+    }
+}
+
+fn draw_forward_chevron(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
+    let stroke = scale_px(START_GLYPH_STROKE, dpi).max(2);
+    let cx = rect.right - scale_px(14, dpi);
+    let cy = (rect.top + rect.bottom) / 2;
+    let arm = scale_px(5, dpi);
+    unsafe {
+        let pen = CreatePen(PS_SOLID, stroke, COLORREF(color));
+        let old = SelectObject(hdc, pen.into());
+        let _ = MoveToEx(hdc, cx - arm / 2, cy - arm, None);
+        let _ = LineTo(hdc, cx + arm / 2, cy);
+        let _ = LineTo(hdc, cx - arm / 2, cy + arm);
+        SelectObject(hdc, old);
+        let _ = DeleteObject(pen.into());
     }
 }
 
@@ -927,10 +1052,21 @@ fn stroke_round(hdc: HDC, rect: &RECT, color: u32, dpi: u32) {
 }
 
 fn stroke_round_rect(hdc: HDC, rect: &RECT, color: u32, dpi: u32, radius_px: i32) {
+    stroke_round_rect_width(hdc, rect, color, dpi, radius_px, 1);
+}
+
+fn stroke_round_rect_width(
+    hdc: HDC,
+    rect: &RECT,
+    color: u32,
+    dpi: u32,
+    radius_px: i32,
+    stroke_px: i32,
+) {
     let radius = scale_px(radius_px, dpi);
     unsafe {
         let brush = GetStockObject(NULL_BRUSH);
-        let pen = CreatePen(PS_SOLID, scale_px(1, dpi).max(1), COLORREF(color));
+        let pen = CreatePen(PS_SOLID, scale_px(stroke_px, dpi).max(1), COLORREF(color));
         let old_brush = SelectObject(hdc, brush);
         let old_pen = SelectObject(hdc, pen.into());
         let _ = RoundRect(

@@ -1,0 +1,151 @@
+//! All apps grouping for the Start popup.
+//!
+//! Latin names group under A-Z. CJK names group under the Zhuyin initial of
+//! the first character, which is the zh-TW All apps order.
+
+use crate::start_menu::sort_start_indices;
+
+const ZHUYIN_START: u32 = 0x4E00;
+const ZHUYIN_TABLE: &[u8] = include_bytes!("zhuyin.bin");
+
+/// Bopomofo initials and medial/rhyme fallbacks used as group keys.
+pub const ZHUYIN_GROUPS: &[char] = &[
+    'ㄅ', 'ㄆ', 'ㄇ', 'ㄈ', 'ㄉ', 'ㄊ', 'ㄋ', 'ㄌ', 'ㄍ', 'ㄎ', 'ㄏ', 'ㄐ', 'ㄑ', 'ㄒ', 'ㄓ', 'ㄔ',
+    'ㄕ', 'ㄖ', 'ㄗ', 'ㄘ', 'ㄙ', 'ㄧ', 'ㄨ', 'ㄩ', 'ㄚ', 'ㄛ', 'ㄜ', 'ㄝ', 'ㄞ', 'ㄟ', 'ㄠ', 'ㄡ',
+    'ㄢ', 'ㄣ', 'ㄤ', 'ㄥ', 'ㄦ',
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AllAppsGroup {
+    Other,
+    Latin(char),
+    Zhuyin(char),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AllAppsRow {
+    Header(AllAppsGroup),
+    App(usize),
+}
+
+impl AllAppsGroup {
+    pub fn label(self) -> String {
+        match self {
+            Self::Other => "#".to_string(),
+            Self::Latin(letter) | Self::Zhuyin(letter) => letter.to_string(),
+        }
+    }
+}
+
+pub fn all_apps_group(name: &str) -> AllAppsGroup {
+    let Some(first) = name.chars().find(|ch| !ch.is_whitespace()) else {
+        return AllAppsGroup::Other;
+    };
+    if first.is_ascii_alphabetic() {
+        return AllAppsGroup::Latin(first.to_ascii_uppercase());
+    }
+    if let Some(initial) = zhuyin_initial(first) {
+        return AllAppsGroup::Zhuyin(initial);
+    }
+    AllAppsGroup::Other
+}
+
+pub fn zhuyin_initial(ch: char) -> Option<char> {
+    let cp = ch as u32;
+    if !(ZHUYIN_START..=0x9FFF).contains(&cp) {
+        return None;
+    }
+    let index = ZHUYIN_TABLE[(cp - ZHUYIN_START) as usize];
+    ZHUYIN_GROUPS.get(index as usize).copied()
+}
+
+pub fn sort_all_apps_indices(names: &[impl AsRef<str>], indices: &mut [usize]) {
+    indices.sort_by(|left, right| {
+        all_apps_group(names[*left].as_ref())
+            .cmp(&all_apps_group(names[*right].as_ref()))
+            .then_with(|| {
+                names[*left]
+                    .as_ref()
+                    .to_lowercase()
+                    .cmp(&names[*right].as_ref().to_lowercase())
+            })
+            .then(left.cmp(right))
+    });
+}
+
+pub fn all_apps_rows(names: &[impl AsRef<str>], visible: &[usize]) -> Vec<AllAppsRow> {
+    let mut rows = Vec::new();
+    let mut last = None;
+    for (visible_index, item_index) in visible.iter().enumerate() {
+        let Some(name) = names.get(*item_index) else {
+            continue;
+        };
+        let group = all_apps_group(name.as_ref());
+        if last != Some(group) {
+            rows.push(AllAppsRow::Header(group));
+            last = Some(group);
+        }
+        rows.push(AllAppsRow::App(visible_index));
+    }
+    rows
+}
+
+pub fn all_apps_groups(rows: &[AllAppsRow]) -> Vec<AllAppsGroup> {
+    rows.iter()
+        .filter_map(|row| match row {
+            AllAppsRow::Header(group) => Some(*group),
+            AllAppsRow::App(_) => None,
+        })
+        .collect()
+}
+
+pub fn jump_keys(present: &[AllAppsGroup]) -> Vec<AllAppsGroup> {
+    let mut keys: Vec<AllAppsGroup> = ('A'..='Z').map(AllAppsGroup::Latin).collect();
+    for initial in ZHUYIN_GROUPS {
+        keys.push(AllAppsGroup::Zhuyin(*initial));
+    }
+    keys.push(AllAppsGroup::Other);
+    keys.retain(|key| present.contains(key) || matches!(key, AllAppsGroup::Latin(_)));
+    keys
+}
+
+/// Keep the existing A-Z helper available for search results.
+pub fn sort_search_indices(names: &[impl AsRef<str>], indices: &mut [usize]) {
+    sort_start_indices(names, indices);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn latin_and_zhuyin_groups_cover_preview_names() {
+        assert_eq!(all_apps_group("Microsoft Store"), AllAppsGroup::Latin('M'));
+        assert_eq!(all_apps_group("記事本"), AllAppsGroup::Zhuyin('ㄐ'));
+        assert_eq!(all_apps_group("設定"), AllAppsGroup::Zhuyin('ㄕ'));
+        assert_eq!(all_apps_group("檔案總管"), AllAppsGroup::Zhuyin('ㄉ'));
+        assert_eq!(all_apps_group("郵件"), AllAppsGroup::Zhuyin('ㄧ'));
+        assert_eq!(all_apps_group("123"), AllAppsGroup::Other);
+    }
+
+    #[test]
+    fn all_apps_rows_insert_headers_when_the_group_changes() {
+        let names = ["WordPad", "記事本", "Microsoft Store", "設定"];
+        let mut visible = vec![0, 1, 2, 3];
+        sort_all_apps_indices(&names, &mut visible);
+        let rows = all_apps_rows(&names, &visible);
+        assert_eq!(
+            rows,
+            vec![
+                AllAppsRow::Header(AllAppsGroup::Latin('M')),
+                AllAppsRow::App(0),
+                AllAppsRow::Header(AllAppsGroup::Latin('W')),
+                AllAppsRow::App(1),
+                AllAppsRow::Header(AllAppsGroup::Zhuyin('ㄐ')),
+                AllAppsRow::App(2),
+                AllAppsRow::Header(AllAppsGroup::Zhuyin('ㄕ')),
+                AllAppsRow::App(3),
+            ]
+        );
+    }
+}

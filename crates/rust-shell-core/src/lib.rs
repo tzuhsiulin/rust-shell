@@ -3,6 +3,7 @@
 //! Win32 calls stay in the `rust-shell` and `rust-shell-guard` binaries so this
 //! crate can be unit-tested on any host, including CI.
 
+pub mod all_apps;
 pub mod clock;
 pub mod crash;
 pub mod effects;
@@ -19,6 +20,10 @@ pub mod tokens;
 pub mod tray_notify;
 pub mod window_filter;
 
+pub use all_apps::{
+    all_apps_group, all_apps_groups, all_apps_rows, jump_keys, sort_all_apps_indices, AllAppsGroup,
+    AllAppsRow,
+};
 pub use clock::{format_taskbar_date, format_taskbar_time};
 pub use crash::{CrashDecision, CrashPolicy, CrashTracker};
 pub use effects::{EffectSettings, EffectsLayer, MaterialSurface, NullEffects};
@@ -31,15 +36,16 @@ pub use monitors::{place_all, place_bottom_taskbar, MonitorGeom, TaskbarPlacemen
 pub use paths::{guard_log_dir, install_dir, DISABLE_MARKER_NAME};
 pub use perf::{COLD_START_BUDGET_MS, FILTER_10K_BUDGET_US, IDLE_WORKING_SET_BUDGET};
 pub use scene::{
-    active_pip, start_popup_height, start_scene, taskbar_button_width, taskbar_scene,
-    tray_overflow_panel, Rect, StartScene, StartView, TaskbarScene, TraySpec, TRAY_SYSTEM_ICONS,
-    TRAY_VISIBLE_APPS,
+    active_pip, pinned_icon_left, recommended_icon_left, start_popup_height, start_scene,
+    taskbar_button_width, taskbar_scene, tray_overflow_panel, Rect, StartScene, StartView,
+    TaskbarScene, TraySpec, TRAY_SYSTEM_ICONS, TRAY_VISIBLE_APPS,
 };
 pub use shell_events::{shell_hook_needs_window_refresh, win_event_needs_window_refresh};
 pub use start_menu::{
     filter_start_indices, is_shortcut_file, shortcut_display_name, sort_start_indices,
     split_start_browse, start_item_matches, StartFocus, StartMenuRoot,
 };
+pub use tokens::contrast_ratio;
 pub use tokens::{
     Palette, RADIUS_CONTROL, RADIUS_OVERLAY, START_GLYPH_STROKE, START_HEIGHT, START_TILE_HEIGHT,
     START_TILE_ICON, START_WIDTH, TYPE_BODY, TYPE_CAPTION, TYPE_SUBTITLE,
