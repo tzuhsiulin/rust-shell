@@ -137,3 +137,7 @@
 ## 開始功能表飛出面 PR 碰到的項目
 
 #3860、#2094、#1120。開始功能表用 DWM `DWMSBT_TRANSIENTWINDOW` 畫 Acrylic，並以半透明 Fluent 色罩維持對比。高對比、關閉透明效果、或 DWM 呼叫失敗時，退回不透明 Fluent 飛出面。不使用 `WS_EX_LAYERED`。圖示先解析捷徑目標，再取不含連結箭頭的圖示。釘選名稱用 12px 標準字重，依詞界折成最多兩行，第二行才省略。電源圖示改用 Segoe Fluent Icons 的 PowerButton。推薦區只顯示本機最近啟動的應用，沒有紀錄就隱藏。搜尋框用細邊與焦點底線，空白時以次要文字色顯示「搜尋應用程式」，插入點在提示文字之前。
+
+## 開始功能表 Acrylic 驗證 PR 碰到的項目
+
+#1120、#2094。CI 記錄 `EnableTransparency` 與 `DwmSetWindowAttribute` 結果，並在高對比色塊桌布上截開始功能表。若日誌是 fallback，PR 要寫明效果未在 CI 上成立。

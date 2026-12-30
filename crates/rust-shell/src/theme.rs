@@ -92,22 +92,32 @@ pub fn apply_fluent_chrome(hwnd: HWND, dark: bool) {
 
 pub fn apply_start_backdrop(hwnd: HWND, dark: bool) -> bool {
     apply_fluent_chrome(hwnd, dark);
-    if !start_backdrop_allowed() {
+    let (transparency_ok, transparency) = transparency_reading();
+    let contrast = high_contrast();
+    let allowed = start_backdrop_allowed();
+    eprintln!(
+        "start_backdrop enable_transparency_read_ok={transparency_ok} enable_transparency={transparency} high_contrast={contrast} allowed={allowed}"
+    );
+    if !allowed {
         clear_start_backdrop(hwnd);
+        eprintln!("start_backdrop path=fallback reason=policy");
         return false;
     }
     unsafe {
         let backdrop = DWMSBT_TRANSIENTWINDOW;
-        if DwmSetWindowAttribute(
+        match DwmSetWindowAttribute(
             hwnd,
             DWMWA_SYSTEMBACKDROP_TYPE,
             &backdrop as *const DWM_SYSTEMBACKDROP_TYPE as *const _,
             std::mem::size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
-        )
-        .is_err()
-        {
-            clear_start_backdrop(hwnd);
-            return false;
+        ) {
+            Ok(()) => eprintln!("start_backdrop dwm_set_window_attribute=ok"),
+            Err(error) => {
+                eprintln!("start_backdrop dwm_set_window_attribute=err {error}");
+                clear_start_backdrop(hwnd);
+                eprintln!("start_backdrop path=fallback reason=dwm_set_window_attribute");
+                return false;
+            }
         }
         let margins = MARGINS {
             cxLeftWidth: -1,
@@ -115,11 +125,17 @@ pub fn apply_start_backdrop(hwnd: HWND, dark: bool) -> bool {
             cyTopHeight: -1,
             cyBottomHeight: -1,
         };
-        if DwmExtendFrameIntoClientArea(hwnd, &margins).is_err() {
-            clear_start_backdrop(hwnd);
-            return false;
+        match DwmExtendFrameIntoClientArea(hwnd, &margins) {
+            Ok(()) => eprintln!("start_backdrop dwm_extend_frame=ok"),
+            Err(error) => {
+                eprintln!("start_backdrop dwm_extend_frame=err {error}");
+                clear_start_backdrop(hwnd);
+                eprintln!("start_backdrop path=fallback reason=dwm_extend_frame");
+                return false;
+            }
         }
     }
+    eprintln!("start_backdrop path=acrylic");
     true
 }
 
@@ -141,7 +157,7 @@ fn clear_start_backdrop(hwnd: HWND) {
     }
 }
 
-fn transparency_enabled() -> bool {
+fn transparency_reading() -> (bool, u32) {
     let mut data: u32 = 1;
     let mut size = std::mem::size_of::<u32>() as u32;
     let status = unsafe {
@@ -155,7 +171,12 @@ fn transparency_enabled() -> bool {
             Some(&mut size),
         )
     };
-    status.is_err() || data != 0
+    (status.is_ok(), data)
+}
+
+fn transparency_enabled() -> bool {
+    let (read_ok, data) = transparency_reading();
+    !read_ok || data != 0
 }
 
 fn high_contrast() -> bool {

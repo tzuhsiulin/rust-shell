@@ -18,6 +18,8 @@ if ([string]::IsNullOrWhiteSpace($Exe)) {
 }
 
 New-Item -ItemType Directory -Force -Path $ProofDir | Out-Null
+. (Join-Path $PSScriptRoot 'ci-windows-backdrop-proof.ps1')
+Set-BackdropProofScene
 
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
@@ -88,6 +90,7 @@ function Capture-Start([string]$Theme, [string]$Path) {
     $stderrPath = Join-Path $env:TEMP "rust-shell-start-$Theme-stderr.txt"
     Remove-Item -LiteralPath $stdoutPath, $stderrPath -ErrorAction SilentlyContinue
     $env:RUST_SHELL_THEME = $Theme
+    $env:RUST_SHELL_CAPTURE_DESKTOP = '1'
     $proc = Start-Process -FilePath $Exe -ArgumentList '--dev' -PassThru -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
     try {
         $deadline = (Get-Date).AddSeconds(8)
@@ -121,7 +124,9 @@ function Capture-Start([string]$Theme, [string]$Path) {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
             $proc.WaitForExit(5000) | Out-Null
         }
+        Write-ShellBackdropLog $stdoutPath $stderrPath
         Remove-Item Env:RUST_SHELL_THEME -ErrorAction SilentlyContinue
+        Remove-Item Env:RUST_SHELL_CAPTURE_DESKTOP -ErrorAction SilentlyContinue
     }
 }
 

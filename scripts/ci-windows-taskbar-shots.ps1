@@ -18,6 +18,8 @@ if ([string]::IsNullOrWhiteSpace($Exe)) {
 }
 
 New-Item -ItemType Directory -Force -Path $ProofDir | Out-Null
+. (Join-Path $PSScriptRoot 'ci-windows-backdrop-proof.ps1')
+Set-BackdropProofScene
 
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
@@ -357,6 +359,7 @@ function Capture-TaskbarDesktop([string]$Theme, [int]$Dpi, [string]$Scale) {
         if ($notepad -and -not $notepad.HasExited) {
             Stop-Process -Id $notepad.Id -Force -ErrorAction SilentlyContinue
         }
+        Write-ShellBackdropLog $stdoutPath $stderrPath
         Remove-Item Env:RUST_SHELL_THEME -ErrorAction SilentlyContinue
         Remove-Item Env:RUST_SHELL_DPI -ErrorAction SilentlyContinue
         Remove-Item Env:RUST_SHELL_CAPTURE_DESKTOP -ErrorAction SilentlyContinue
