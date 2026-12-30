@@ -6,33 +6,33 @@
 
 ## Windows CI 實測
 
-來源：[CI run 52696835087](https://github.com/tzuhsiulin/rust-shell/actions/runs/52696835087)，commit `365b4f27e1052074987b8efba721940a5bd05751`，`windows-latest`。
+來源：[CI run 52701620716](https://github.com/tzuhsiulin/rust-shell/actions/runs/52701620716)，commit `2b8a3c7edab614aafb4454b77be7abf3db76f5dd`，`windows-latest`。這次閒置取樣綁在 `Shell_TrayWnd` 與 `RustShellTaskbar` 所屬行程。
 
 參數：`-Runs 3 -IdleSeconds 60 -DropWarmup`。中位數取丟掉第一次之後的樣本。rust-shell 以 `--dev` 啟動，當時 explorer 仍是工作階段的 shell。這不是取代 shell 之後的量測。VM `RustShellTest` 尚未跑。
 
 | 指標 | explorer | rust-shell |
 | --- | --- | --- |
-| 冷啟動到可用工作列 | 17 ms | 35 ms |
-| 閒置工作集 | 249536512 bytes | 23080960 bytes |
-| 閒置私人位元組 | 92041216 bytes | 4722688 bytes |
-| 閒置 CPU（60 秒） | 3343 ms | 78 ms |
+| 冷啟動到可用工作列 | 21 ms | 42 ms |
+| 閒置工作集 | 248606720 bytes | 23203840 bytes |
+| 閒置私人位元組 | 91234304 bytes | 4837376 bytes |
+| 閒置 CPU（60 秒） | 1718 ms | 141 ms |
 | 閒置喚醒次數（60 秒） | 未量測 | 未量測 |
-| 開始功能表開啟延遲 | 78.5 ms | 未量測 |
-| 建立視窗後工作列反應 | 43 ms | 18.5 ms |
-| 檔案視窗開啟 | 8.5 ms | 7 ms |
-| 資料夾列舉 | 15 ms | 未量測 |
+| 開始功能表開啟延遲 | 71 ms | 未量測 |
+| 建立視窗後工作列反應 | 15.5 ms | 9.5 ms |
+| 檔案視窗開啟 | 4 ms | 4 ms |
+| 資料夾列舉 | 5 ms | 未量測 |
 
 原始樣本：
 
-- explorer 冷啟動：134、22、12 ms
-- rust-shell 冷啟動：47、38、32 ms
-- explorer 開始功能表：165、76、81 ms
+- explorer 冷啟動：148、14、28 ms
+- rust-shell 冷啟動：40、45、39 ms
+- explorer 開始功能表：93、63、79 ms
 - rust-shell 開始功能表：三次都沒等到 `RustShellStart`
-- explorer 建立視窗：104、52、34 ms
-- rust-shell 建立視窗：15、20、17 ms
-- explorer 檔案視窗：8、7、10 ms
-- rust-shell 檔案視窗：7、6、8 ms
-- explorer 資料夾列舉：14、8、22 ms
+- explorer 建立視窗：71、11、20 ms
+- rust-shell 建立視窗：8、10、9 ms
+- explorer 檔案視窗：4、3、5 ms
+- rust-shell 檔案視窗：4、4、4 ms
+- explorer 資料夾列舉：7、6、4 ms
 
 說明：
 
