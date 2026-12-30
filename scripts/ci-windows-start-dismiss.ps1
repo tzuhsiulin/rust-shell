@@ -1,5 +1,7 @@
 # Probe Start dismiss paths on windows-latest.
 # Does not replace the shell.
+# Regression: the shell must stay alive after Start closes because focus moved
+# to another window.
 
 param(
     [string]$Exe = '',
@@ -175,9 +177,28 @@ try {
     Start-Sleep -Milliseconds 400
     $focusClosed = [StartDismissNative]::FindWindow('RustShellStart', [NullString]::Value) -eq [IntPtr]::Zero
     $proc.Refresh()
-    Write-Host ("label={0} path=focus_loss closed={1} alive={2}" -f $Label, $focusClosed, (-not $proc.HasExited))
-    if ($proc.HasExited) { throw "shell exited during focus-loss probe for $Label" }
+    $aliveAfterFocusLoss = -not $proc.HasExited
+    Write-Host ("label={0} path=focus_loss closed={1} alive={2} exit={3}" -f $Label, $focusClosed, $aliveAfterFocusLoss, $(if ($aliveAfterFocusLoss) { 'running' } else { $proc.ExitCode }))
+    if (-not $aliveAfterFocusLoss) {
+        Write-Host ("stdout={0}" -f ((Get-Content -LiteralPath $stdoutPath -ErrorAction SilentlyContinue) -join "`n"))
+        Write-Host ("stderr={0}" -f ((Get-Content -LiteralPath $stderrPath -ErrorAction SilentlyContinue) -join "`n"))
+        $shellLog = Join-Path $env:LOCALAPPDATA 'rust-shell\logs\shell.log'
+        if (Test-Path -LiteralPath $shellLog) {
+            Write-Host ("shell.log={0}" -f ((Get-Content -LiteralPath $shellLog -ErrorAction SilentlyContinue) -join "`n"))
+        }
+        throw "shell exited during focus-loss probe for $Label"
+    }
     if (-not $focusClosed) { throw "focus loss did not close Start for $Label" }
+
+    $start = Open-Start $taskbar
+    Focus-Window($notepad.MainWindowHandle)
+    Start-Sleep -Milliseconds 400
+    $focusClosedAgain = [StartDismissNative]::FindWindow('RustShellStart', [NullString]::Value) -eq [IntPtr]::Zero
+    $proc.Refresh()
+    $aliveAfterSecondFocusLoss = -not $proc.HasExited
+    Write-Host ("label={0} path=focus_loss_repeat closed={1} alive={2}" -f $Label, $focusClosedAgain, $aliveAfterSecondFocusLoss)
+    if (-not $aliveAfterSecondFocusLoss) { throw "shell exited during repeated focus-loss probe for $Label" }
+    if (-not $focusClosedAgain) { throw "repeated focus loss did not close Start for $Label" }
 
     $start = Open-Start $taskbar
     Focus-Window($notepad.MainWindowHandle)

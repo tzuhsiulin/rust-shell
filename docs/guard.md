@@ -10,7 +10,7 @@
 
 ## 復原快捷鍵
 
-`Ctrl+Alt+Shift+F12` 會寫入停用標記並啟動 Explorer。這不會改實體機 `HOST-PC` 的 shell，除非那台機器已經把 guard 設成 shell。不要在 `HOST-PC` 上這樣做。
+`Ctrl+Alt+Shift+F12` 會寫入停用標記並啟動 Explorer。這不會改實體機的 shell，除非那台機器已經把 guard 設成 shell。不要在實體機上這樣做。
 
 ## 記錄
 

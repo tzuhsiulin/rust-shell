@@ -15,6 +15,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - name: Check VM protected-host guard
+        shell: pwsh
+        run: powershell -File scripts/vm/Test-RustShellProtectedHostGuard.ps1
       - name: Build
         run: cargo build --workspace --locked
       - name: Clippy
@@ -88,9 +91,9 @@ jobs:
           if-no-files-found: error
       - name: Perf budgets
         run: powershell -File scripts/ci-windows-perf.ps1 -Runs 5 -Label current
-      - name: Measure PR 21 cold start
+      - name: Measure public main cold start
         shell: pwsh
         run: |
-          git worktree add --detach "$env:RUNNER_TEMP\pr21" fee46164895cdc686d08256a7d45c49cbae3be35
-          cargo build --workspace --release --locked --manifest-path "$env:RUNNER_TEMP\pr21\Cargo.toml" --target-dir "$env:RUNNER_TEMP\pr21-target"
-          powershell -File scripts/ci-windows-perf.ps1 -Exe "$env:RUNNER_TEMP\pr21-target\release\rust-shell.exe" -Runs 5 -Label pr21
+          git worktree add --detach "$env:RUNNER_TEMP\public-main" a9c402fe02db11eb45af2f8bc9f489acd48f1abc
+          cargo build --workspace --release --locked --manifest-path "$env:RUNNER_TEMP\public-main\Cargo.toml" --target-dir "$env:RUNNER_TEMP\public-main-target"
+          powershell -File scripts/ci-windows-perf.ps1 -Exe "$env:RUNNER_TEMP\public-main-target\release\rust-shell.exe" -Runs 5 -Label public-main

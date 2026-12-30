@@ -1,4 +1,7 @@
 target/
 *.pdb
 test-results/
+scripts/vm/local.protected-hosts.txt
+__pycache__/
+*.pyc
 

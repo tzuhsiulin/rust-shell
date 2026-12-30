@@ -30,7 +30,7 @@ Get-VM -Name RustShellTest
 Get-VMCheckpoint -VMName RustShellTest -Name clean-baseline
 ```
 
-Refuse to continue if the VM name is not `RustShellTest`, the checkpoint is missing, or the guest computer name is `HOST-PC`.
+Refuse to continue if the VM name is not `RustShellTest`, the checkpoint is missing, the guest computer name is unverified, or the guest computer name is not `RustShellTest`. Protected physical host names come from gitignored `scripts/vm/local.protected-hosts.txt` or env `RUSTSHELL_PROTECTED_HOSTS`. If neither is set, still refuse shell replacement unless the Hyper-V guest is verified.
 
 ## Drive
 

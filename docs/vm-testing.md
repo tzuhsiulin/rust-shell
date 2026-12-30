@@ -1,10 +1,12 @@
 # VM 測試
 
-只對 Hyper-V VM `RustShellTest` 執行。腳本若發現目標不是這台 VM，或來賓電腦名稱是 `HOST-PC`，會直接拒絕。
+只對 Hyper-V VM `RustShellTest` 執行。腳本若發現目標不是這台 VM，或來賓電腦名稱不是 `RustShellTest`，會直接拒絕。未驗證的機器一律不當成安全目標。
+
+實體機名稱不要寫進 git。把受保護的電腦名稱寫在未追蹤的 `scripts/vm/local.protected-hosts.txt`（可從 `scripts/vm/local.protected-hosts.txt.example` 複製），或設環境變數 `RUSTSHELL_PROTECTED_HOSTS`。兩者都沒設時，任何會更換 shell 的步驟仍必須先確認目標是 Hyper-V 來賓，且來賓電腦名稱是 `RustShellTest`。
 
 ## 執行
 
-在已重新登入、且具有 Hyper-V 權限的 `HOST-PC` 上：
+在已重新登入、且具有 Hyper-V 權限的實體機上：
 
 ```powershell
 cargo build --workspace --release --locked
