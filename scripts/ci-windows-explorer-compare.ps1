@@ -315,21 +315,31 @@ public static class CompareNative {
 
     public static IntPtr FindVisibleExplorerStartWindow() {
         var startPids = CollectStartHostPids();
+        IntPtr cur = IntPtr.Zero;
+        while (true) {
+            cur = FindWindowEx(IntPtr.Zero, cur, "Windows.UI.Core.CoreWindow", null);
+            if (cur == IntPtr.Zero) break;
+            if (!IsVisibleSizedUncloaked(cur, 200, 200)) continue;
+            uint pid;
+            GetWindowThreadProcessId(cur, out pid);
+            if (IsStartHostPid(pid, startPids)) {
+                return cur;
+            }
+        }
+        IntPtr classic = FindWindow("DV2ControlHost", null);
+        if (IsVisibleSizedUncloaked(classic, 200, 200)) {
+            return classic;
+        }
         IntPtr found = IntPtr.Zero;
         EnumWindows((hWnd, lParam) => {
             if (!IsVisibleSizedUncloaked(hWnd, 200, 200)) return true;
-            string cls = WindowClass(hWnd);
-            if (cls == "DV2ControlHost") {
-                found = hWnd;
-                return false;
-            }
             uint pid;
             GetWindowThreadProcessId(hWnd, out pid);
             if (IsStartHostPid(pid, startPids)) {
                 found = hWnd;
                 return false;
             }
-            if (cls == "ApplicationFrameWindow") {
+            if (WindowClass(hWnd) == "ApplicationFrameWindow") {
                 IntPtr child = FindWindowEx(hWnd, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null);
                 if (child != IntPtr.Zero && IsVisibleSizedUncloaked(child, 200, 200)) {
                     uint childPid;
@@ -854,13 +864,15 @@ function Measure-ExplorerStartLatency {
     if (-not (Close-ExplorerStartIfOpen 3000)) { return $null }
     Start-Sleep -Milliseconds 120
 
+    $trayRect = New-Object CompareNative+RECT
+    [void][CompareNative]::GetWindowRect($tray, [ref]$trayRect)
     $startBtn = [CompareNative]::FindWindowEx($tray, [IntPtr]::Zero, 'Start', [NullString]::Value)
     $btnRect = New-Object CompareNative+RECT
     $useClick = ($startBtn -ne [IntPtr]::Zero) -and
-        [CompareNative]::IsWindowVisible($startBtn) -and
         [CompareNative]::GetWindowRect($startBtn, [ref]$btnRect) -and
-        (($btnRect.Right - $btnRect.Left) -gt 8) -and
-        (($btnRect.Bottom - $btnRect.Top) -gt 8)
+        (($btnRect.Right - $btnRect.Left) -ge 16) -and
+        (($btnRect.Bottom - $btnRect.Top) -ge 16) -and
+        ($btnRect.Bottom -ge $trayRect.Top)
 
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
     if ($useClick) {
