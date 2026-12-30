@@ -136,6 +136,7 @@ struct AppState {
 
 const SEARCH_ID: isize = 100;
 static EDIT_PROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static START_MOTION_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn run(dev: bool) -> windows::core::Result<()> {
     if !dev {
@@ -637,7 +638,7 @@ fn open_start() -> windows::core::Result<()> {
             state.jump_closing = false;
             state.jump_anim_ms = 150;
             state.start_motion_ms = if animate { 0 } else { START_MOTION_MS };
-            state.start_motion_started = if animate { Some(Instant::now()) } else { None };
+            state.start_motion_started = None;
             state.start_closing = false;
             state.start_rest_x = popup_left;
             state.start_rest_y = popup_top;
@@ -657,7 +658,11 @@ fn open_start() -> windows::core::Result<()> {
         });
         create_search_edit(hwnd, dpi)?;
         let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = UpdateWindow(hwnd);
         if animate {
+            STATE.with(|state| {
+                state.borrow_mut().start_motion_started = Some(Instant::now());
+            });
             eprintln!(
                 "start_motion path=slide opening=true duration_ms={START_MOTION_MS} offset_px={offset}"
             );
@@ -937,6 +942,7 @@ fn close_start() {
             state.start_motion_started = Some(Instant::now());
             Some((hwnd, true))
         } else {
+            START_MOTION_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             state.start = 0;
             state.start_edit = 0;
             state.start_acrylic = false;
@@ -991,6 +997,7 @@ fn start_motion_elapsed_ms(state: &AppState) -> u32 {
 }
 
 fn arm_start_motion(hwnd: HWND) {
+    let motion_gen = START_MOTION_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     unsafe {
         let timer = windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(hwnd), 5, 16, None);
         eprintln!("start_motion timer={timer}");
@@ -999,8 +1006,11 @@ fn arm_start_motion(hwnd: HWND) {
     let _ = std::thread::Builder::new()
         .name("start-motion".into())
         .spawn(move || {
-            for _ in 0..16 {
+            for _ in 0..64 {
                 std::thread::sleep(Duration::from_millis(16));
+                if START_MOTION_GEN.load(std::sync::atomic::Ordering::SeqCst) != motion_gen {
+                    break;
+                }
                 let posted = unsafe {
                     PostMessageW(
                         Some(HWND(bits as *mut _)),
@@ -1022,6 +1032,7 @@ fn start_motion_tick(hwnd: HWND) {
         if state.start != hwnd.0 as isize {
             return None;
         }
+        state.start_motion_started?;
         let elapsed = start_motion_elapsed_ms(&state);
         state.start_motion_ms = elapsed;
         let dpi = dpi_for_window(hwnd);
@@ -1031,6 +1042,7 @@ fn start_motion_tick(hwnd: HWND) {
         if finished {
             state.start_motion_ms = START_MOTION_MS;
             state.start_motion_started = None;
+            START_MOTION_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
         Some((
             state.start_rest_x,
@@ -1313,6 +1325,7 @@ unsafe extern "system" fn start_proc(
             LRESULT(0)
         }
         WM_DESTROY => {
+            START_MOTION_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             STATE.with(|state| {
                 let Ok(mut state) = state.try_borrow_mut() else {
                     return;
@@ -1320,6 +1333,8 @@ unsafe extern "system" fn start_proc(
                 state.start = 0;
                 state.start_edit = 0;
                 state.start_acrylic = false;
+                state.start_closing = false;
+                state.start_motion_started = None;
             });
             LRESULT(0)
         }

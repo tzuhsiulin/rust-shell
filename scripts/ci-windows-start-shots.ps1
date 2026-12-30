@@ -39,6 +39,8 @@ public static class StartShotNative {
     [DllImport("user32.dll")]
     public static extern bool GetWindowRect(IntPtr hWnd, ref RECT lpRect);
     [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")]
     public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
     [DllImport("user32.dll")]
     public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
@@ -59,9 +61,9 @@ function Save-WindowPng([IntPtr]$Hwnd, [string]$Path) {
     return (Test-Path -LiteralPath $Path)
 }
 
-function Save-PaddedStartPng([IntPtr]$Hwnd, [string]$Path) {
+function Copy-PaddedStartBitmap([IntPtr]$Hwnd) {
     $rect = New-Object 'StartShotNative+RECT'
-    if (-not [StartShotNative]::GetWindowRect($Hwnd, [ref]$rect)) { return $false }
+    if (-not [StartShotNative]::GetWindowRect($Hwnd, [ref]$rect)) { return $null }
     $pad = 24
     $left = [Math]::Max(0, $rect.Left - $pad)
     $top = [Math]::Max(0, $rect.Top - $pad)
@@ -71,6 +73,12 @@ function Save-PaddedStartPng([IntPtr]$Hwnd, [string]$Path) {
     $graphics = [System.Drawing.Graphics]::FromImage($bmp)
     $graphics.CopyFromScreen($left, $top, 0, 0, $bmp.Size)
     $graphics.Dispose()
+    return $bmp
+}
+
+function Save-PaddedStartPng([IntPtr]$Hwnd, [string]$Path) {
+    $bmp = Copy-PaddedStartBitmap $Hwnd
+    if ($null -eq $bmp) { return $false }
     $bmp.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
     $bmp.Dispose()
     return (Test-Path -LiteralPath $Path)
@@ -109,28 +117,52 @@ function Capture-Start([string]$Theme, [int]$Dpi, [string]$Scale, [string]$Path)
         $startDeadline = (Get-Date).AddSeconds(5)
         $start = [IntPtr]::Zero
         while ((Get-Date) -lt $startDeadline) {
-            $start = [StartShotNative]::FindWindow('RustShellStart', [NullString]::Value)
-            if ($start -ne [IntPtr]::Zero) { break }
-            Start-Sleep -Milliseconds 50
+            $candidate = [StartShotNative]::FindWindow('RustShellStart', [NullString]::Value)
+            if ($candidate -ne [IntPtr]::Zero -and [StartShotNative]::IsWindowVisible($candidate)) {
+                $start = $candidate
+                break
+            }
+            Start-Sleep -Milliseconds 15
         }
         if ($start -eq [IntPtr]::Zero) { throw "no Start window for $Theme" }
         $motion = New-Object 'StartShotNative+RECT'
         $tops = New-Object System.Collections.Generic.List[int]
+        $watch = [System.Diagnostics.Stopwatch]::StartNew()
+        $midBmp = $null
         foreach ($sample in @(0, 40, 80, 160, 240)) {
-            Start-Sleep -Milliseconds $(if ($sample -eq 0) { 0 } else { 40 })
+            $remain = $sample - [int]$watch.ElapsedMilliseconds
+            if ($remain -gt 0) {
+                Start-Sleep -Milliseconds $remain
+            }
             if ([StartShotNative]::GetWindowRect($start, [ref]$motion)) {
                 $tops.Add($motion.Top)
-                Write-Host ("start_motion_sample theme={0} scale={1} t_ms={2} top={3}" -f $Theme, $Scale, $sample, $motion.Top)
+                Write-Host ("start_motion_sample theme={0} scale={1} t_ms={2} elapsed_ms={3} top={4}" -f $Theme, $Scale, $sample, [int]$watch.ElapsedMilliseconds, $motion.Top)
                 if ($sample -eq 0) {
-                    $midPath = $Path -replace '\.png$', '-mid-desktop.png'
-                    if (-not (Save-PaddedStartPng $start $midPath)) { throw "mid capture failed for $Theme" }
-                    Write-Host "screenshot=$midPath"
+                    $midBmp = Copy-PaddedStartBitmap $start
                 }
             }
         }
+        if ($null -ne $midBmp) {
+            $midPath = $Path -replace '\.png$', '-mid-desktop.png'
+            $midBmp.Save($midPath, [System.Drawing.Imaging.ImageFormat]::Png)
+            $midBmp.Dispose()
+            if (-not (Test-Path -LiteralPath $midPath)) { throw "mid capture failed for $Theme" }
+            Write-Host "screenshot=$midPath"
+        }
         if ($Prefix -eq 'after') {
+            $doneDeadline = (Get-Date).AddSeconds(2)
             $log = ''
-            if (Test-Path -LiteralPath $stderrPath) { $log = Get-Content -LiteralPath $stderrPath -Raw }
+            while ((Get-Date) -lt $doneDeadline) {
+                if (Test-Path -LiteralPath $stderrPath) {
+                    $raw = Get-Content -LiteralPath $stderrPath -Raw
+                    $log = if ($null -eq $raw) { '' } else { $raw }
+                    if ($log -match 'start_motion done opening=true') { break }
+                }
+                Start-Sleep -Milliseconds 25
+            }
+            if ([StartShotNative]::GetWindowRect($start, [ref]$motion)) {
+                $tops.Add($motion.Top)
+            }
             if ($log -notmatch 'start_motion path=slide opening=true') {
                 throw "Start slide did not run for $Theme $Scale"
             }
