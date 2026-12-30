@@ -40,6 +40,8 @@ public static class CompareNative {
     [DllImport("user32.dll")]
     public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
     [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")]
     public static extern bool SetCursorPos(int X, int Y);
@@ -76,15 +78,24 @@ function Stop-NamedProcess([string]$Name) {
 }
 
 function Restore-ExplorerShell {
-    if (-not (Get-Process -Name explorer -ErrorAction SilentlyContinue)) {
-        Start-Process -FilePath $ExplorerExe | Out-Null
-        $null = Wait-Window 'Shell_TrayWnd' 15000
-    }
+    $tray = [CompareNative]::FindWindow('Shell_TrayWnd', [NullString]::Value)
+    if ($tray -ne [IntPtr]::Zero) { return }
+    Start-Process -FilePath $ExplorerExe | Out-Null
+    $null = Wait-Window 'Shell_TrayWnd' 15000
+}
+
+function Get-WindowProcess([string]$ClassName) {
+    $hwnd = [CompareNative]::FindWindow($ClassName, [NullString]::Value)
+    if ($hwnd -eq [IntPtr]::Zero) { return $null }
+    $processId = [uint32]0
+    [void][CompareNative]::GetWindowThreadProcessId($hwnd, [ref]$processId)
+    if ($processId -eq 0) { return $null }
+    return Get-Process -Id $processId -ErrorAction SilentlyContinue
 }
 
 function Get-ProcessSample([System.Diagnostics.Process]$Proc) {
     $Proc.Refresh()
-    if ($Proc.HasExited) { throw "process $($Proc.Id) exited during sample" }
+    if ($Proc.HasExited) { return $null }
     return [pscustomobject]@{
         WorkingSet = [int64]$Proc.WorkingSet64
         PrivateBytes = [int64]$Proc.PrivateMemorySize64
@@ -94,14 +105,26 @@ function Get-ProcessSample([System.Diagnostics.Process]$Proc) {
 
 function Measure-Idle([System.Diagnostics.Process]$Proc, [int]$Seconds) {
     $before = Get-ProcessSample $Proc
+    if ($null -eq $before) { return $null }
     Start-Sleep -Seconds $Seconds
     $after = Get-ProcessSample $Proc
+    if ($null -eq $after) { return $null }
     return [pscustomobject]@{
         WorkingSet = $after.WorkingSet
         PrivateBytes = $after.PrivateBytes
         CpuMs = [math]::Max(0, $after.CpuMs - $before.CpuMs)
         IdleSeconds = $Seconds
     }
+}
+
+function Measure-IdleForWindow([string]$ClassName, [int]$Seconds) {
+    $proc = Get-WindowProcess $ClassName
+    if ($null -eq $proc) { return $null }
+    $idle = Measure-Idle $proc $Seconds
+    if ($null -ne $idle) { return $idle }
+    $proc = Get-WindowProcess $ClassName
+    if ($null -eq $proc) { return $null }
+    return Measure-Idle $proc $Seconds
 }
 
 function Click-WindowPoint([IntPtr]$Hwnd, [int]$OffsetX, [int]$OffsetY) {
@@ -305,9 +328,9 @@ try {
         Write-Host 'explorer cold_start skipped'
     }
 
-    $explorerProc = Get-Process -Name explorer -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($null -ne $explorerProc) {
-        $idle = Measure-Idle $explorerProc $IdleSeconds
+    Restore-ExplorerShell
+    $idle = Measure-IdleForWindow 'Shell_TrayWnd' $IdleSeconds
+    if ($null -ne $idle) {
         $results.explorer.working_set_bytes = $idle.WorkingSet
         $results.explorer.private_bytes = $idle.PrivateBytes
         $results.explorer.idle_cpu_ms = $idle.CpuMs
@@ -361,12 +384,16 @@ try {
 
     if ($null -ne $lastRust -and -not $lastRust.HasExited) {
         Start-Sleep -Seconds 2
-        $idle = Measure-Idle $lastRust $IdleSeconds
-        $results.rust_shell.working_set_bytes = $idle.WorkingSet
-        $results.rust_shell.private_bytes = $idle.PrivateBytes
-        $results.rust_shell.idle_cpu_ms = $idle.CpuMs
-        $results.rust_shell.idle_seconds = $idle.IdleSeconds
-        Write-Host ("rust-shell idle working_set={0} private={1} cpu_ms={2}" -f $idle.WorkingSet, $idle.PrivateBytes, $idle.CpuMs)
+        $idle = Measure-IdleForWindow 'RustShellTaskbar' $IdleSeconds
+        if ($null -ne $idle) {
+            $results.rust_shell.working_set_bytes = $idle.WorkingSet
+            $results.rust_shell.private_bytes = $idle.PrivateBytes
+            $results.rust_shell.idle_cpu_ms = $idle.CpuMs
+            $results.rust_shell.idle_seconds = $idle.IdleSeconds
+            Write-Host ("rust-shell idle working_set={0} private={1} cpu_ms={2}" -f $idle.WorkingSet, $idle.PrivateBytes, $idle.CpuMs)
+        } else {
+            Write-Host 'rust-shell idle unmeasured'
+        }
         Stop-Process -Id $lastRust.Id -Force -ErrorAction SilentlyContinue
     } else {
         Write-Host 'rust-shell idle unmeasured'
