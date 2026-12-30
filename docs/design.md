@@ -24,6 +24,6 @@ guard 用子程序結束狀態與 `Local\rust-shell-single` mutex 判斷存活�
 
 - 完整 UI Automation provider
 - 高斯模糊效果圖
-- dock 放大、hover glow、開始功能表滑入動畫
+- dock 放大、hover glow
 - 程式碼簽章
 - 在 VM 取得實機截圖
