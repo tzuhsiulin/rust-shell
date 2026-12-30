@@ -102,7 +102,7 @@ jobs:
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'explorer-compare'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          powershell -File scripts/ci-windows-explorer-compare.ps1 -RustShellExe ".\target\release\rust-shell.exe" -Runs 3 -IdleSeconds 60 -DropWarmup -OutDir $out
+          pwsh -File scripts/ci-windows-explorer-compare.ps1 -RustShellExe ".\target\release\rust-shell.exe" -Runs 3 -IdleSeconds 60 -DropWarmup -OutDir $out
       - name: Upload explorer comparison
         if: always()
         uses: actions/upload-artifact@v4

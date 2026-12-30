@@ -419,22 +419,24 @@ function Cell($Bag, [string]$Name, [string]$Unit) {
     return ('{0} {1}' -f $Bag[$Name], $Unit)
 }
 
+# Keep this script ASCII. CI and the VM runner invoke Windows PowerShell 5.1,
+# which reads a BOM-less file as the system ANSI code page and then fails to parse UTF-8.
 $md = @()
-$md += '# explorer 與 rust-shell 比較'
+$md += '# explorer vs rust-shell comparison'
 $md += ''
-$md += '沒跑到的格子是 unmeasured。不要把空白填成估計值。'
+$md += 'Cells that did not run are unmeasured. Do not fill blanks with estimates.'
 $md += ''
-$md += '| 指標 | explorer | rust-shell |'
+$md += '| metric | explorer | rust-shell |'
 $md += '| --- | --- | --- |'
-$md += ('| 冷啟動到可用工作列 | {0} | {1} |' -f (Cell $results.explorer 'cold_start_ms' 'ms'), (Cell $results.rust_shell 'cold_start_ms' 'ms'))
-$md += ('| 閒置工作集 | {0} | {1} |' -f (Cell $results.explorer 'working_set_bytes' 'bytes'), (Cell $results.rust_shell 'working_set_bytes' 'bytes'))
-$md += ('| 閒置私人位元組 | {0} | {1} |' -f (Cell $results.explorer 'private_bytes' 'bytes'), (Cell $results.rust_shell 'private_bytes' 'bytes'))
-$md += ('| 閒置 CPU（{0}s） | {1} | {2} |' -f $IdleSeconds, (Cell $results.explorer 'idle_cpu_ms' 'ms'), (Cell $results.rust_shell 'idle_cpu_ms' 'ms'))
-$md += '| 閒置喚醒次數（60s） | unmeasured | unmeasured |'
-$md += ('| 開始功能表開啟延遲 | {0} | {1} |' -f (Cell $results.explorer 'start_open_ms' 'ms'), (Cell $results.rust_shell 'start_open_ms' 'ms'))
-$md += ('| 建立視窗後工作列反應 | {0} | {1} |' -f (Cell $results.explorer 'window_create_ms' 'ms'), (Cell $results.rust_shell 'window_create_ms' 'ms'))
-$md += ('| 檔案視窗開啟 | {0} | {1} |' -f (Cell $results.explorer 'file_window_ms' 'ms'), (Cell $results.rust_shell 'file_window_ms' 'ms'))
-$md += ('| 資料夾列舉 | {0} | unmeasured |' -f (Cell $results.explorer 'folder_enum_ms' 'ms'))
+$md += ('| cold start to usable taskbar | {0} | {1} |' -f (Cell $results.explorer 'cold_start_ms' 'ms'), (Cell $results.rust_shell 'cold_start_ms' 'ms'))
+$md += ('| idle working set | {0} | {1} |' -f (Cell $results.explorer 'working_set_bytes' 'bytes'), (Cell $results.rust_shell 'working_set_bytes' 'bytes'))
+$md += ('| idle private bytes | {0} | {1} |' -f (Cell $results.explorer 'private_bytes' 'bytes'), (Cell $results.rust_shell 'private_bytes' 'bytes'))
+$md += ('| idle CPU ({0}s) | {1} | {2} |' -f $IdleSeconds, (Cell $results.explorer 'idle_cpu_ms' 'ms'), (Cell $results.rust_shell 'idle_cpu_ms' 'ms'))
+$md += '| idle wakeups (60s) | unmeasured | unmeasured |'
+$md += ('| Start open latency | {0} | {1} |' -f (Cell $results.explorer 'start_open_ms' 'ms'), (Cell $results.rust_shell 'start_open_ms' 'ms'))
+$md += ('| taskbar response to window create | {0} | {1} |' -f (Cell $results.explorer 'window_create_ms' 'ms'), (Cell $results.rust_shell 'window_create_ms' 'ms'))
+$md += ('| file window open | {0} | {1} |' -f (Cell $results.explorer 'file_window_ms' 'ms'), (Cell $results.rust_shell 'file_window_ms' 'ms'))
+$md += ('| folder enumeration | {0} | unmeasured |' -f (Cell $results.explorer 'folder_enum_ms' 'ms'))
 $md += ''
 $md += ('JSON: `{0}`' -f $jsonPath)
 $md -join "`n" | Set-Content -LiteralPath $mdPath -Encoding utf8
