@@ -23,6 +23,15 @@ jobs:
           else
             export PERSONAL_IDENTITY_BASE="${{ github.event.before }}"
           fi
+          if [ -n "${PERSONAL_IDENTITY_BASE}" ] && [ "${PERSONAL_IDENTITY_BASE}" != "0000000000000000000000000000000000000000" ]; then
+            if ! git cat-file -e "${PERSONAL_IDENTITY_BASE}^{commit}" 2>/dev/null; then
+              git fetch --no-tags origin "${PERSONAL_IDENTITY_BASE}" || true
+            fi
+            if ! git cat-file -e "${PERSONAL_IDENTITY_BASE}^{commit}" 2>/dev/null; then
+              echo "base ${PERSONAL_IDENTITY_BASE} is missing or unreachable; falling back to origin/main..HEAD"
+              export PERSONAL_IDENTITY_BASE=""
+            fi
+          fi
           python3 scripts/check_no_personal_identity.py
           echo "Checked identity for ${PERSONAL_IDENTITY_HEAD}:"
           git log -1 --format='author %an <%ae>%ncommitter %cn <%ce>' "${PERSONAL_IDENTITY_HEAD}"

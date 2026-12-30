@@ -35,7 +35,7 @@ hook 與 CI 使用 `scripts/check_no_personal_identity.py`。它會檢查這次�
 
 ## CI
 
-`.github/workflows/forbid-personal-identity.yml` 在每一次 pull request 與 push 執行。它檢查該範圍內的 commit message、作者、提交者，以及追蹤中的檔案。pull request 檢查的是 PR head，不是 GitHub 為了 CI 產生的暫時 merge commit。
+`.github/workflows/forbid-personal-identity.yml` 在每一次 pull request 與 push 執行。它檢查該範圍內的 commit message、作者、提交者，以及追蹤中的檔案。pull request 檢查的是 PR head，不是 GitHub 為了 CI 產生的暫時 merge commit。如果 push 事件的 `before` SHA 在 rebase 後已不在歷史裡，掃描改查 HEAD 上、且不在基底分支上的 commit，不會因為找不到舊 SHA 就失敗。
 
 ## 合併到 main
 
