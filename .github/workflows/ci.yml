@@ -30,6 +30,13 @@ jobs:
           cargo build --workspace --release --locked --manifest-path "$env:RUNNER_TEMP\main-perf\Cargo.toml" --target-dir "$env:RUNNER_TEMP\main-perf-target"
           powershell -File scripts/ci-windows-perf.ps1 -Exe "$env:RUNNER_TEMP\main-perf-target\release\rust-shell.exe" -Runs 15 -DropWarmup -Label main
           powershell -File scripts/ci-windows-perf.ps1 -Exe ".\target\release\rust-shell.exe" -Runs 15 -DropWarmup -Label branch
+      - name: Capture Acrylic backdrop repro
+        shell: pwsh
+        run: |
+          $shots = Join-Path $env:RUNNER_TEMP 'start-flyout-shots'
+          New-Item -ItemType Directory -Force -Path $shots | Out-Null
+          powershell -File scripts/ci-windows-backdrop-repro.ps1 -Exe ".\target\release\rust-shell.exe" -ProofDir $shots
+          if ($LASTEXITCODE -ne 0) { throw "backdrop repro failed: $LASTEXITCODE" }
       - name: Capture Start flyout screenshots
         shell: pwsh
         run: |

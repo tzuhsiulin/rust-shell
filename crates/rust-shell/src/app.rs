@@ -9,7 +9,7 @@ use crate::render::{
 };
 use crate::start_menu::{enumerate_start_menu, launch_start_item, StartItem};
 use crate::taskbar;
-use crate::theme::{apply_start_backdrop, effect_settings, Theme};
+use crate::theme::{apply_start_backdrop, effect_settings, log_start_window_chrome, Theme};
 use crate::window_list::{activate_window, enumerate_task_windows, TaskWindow};
 use rust_shell_core::{
     all_apps_rows, filter_start_indices, jump_key_enabled, jump_keys, next_enabled_jump_key,
@@ -503,6 +503,7 @@ fn open_start() -> windows::core::Result<()> {
             None,
         )?;
         let acrylic = apply_start_backdrop(hwnd, theme.dark);
+        log_start_window_chrome(hwnd, true);
         STATE.with(|state| {
             let mut state = state.borrow_mut();
             state.start = hwnd.0 as isize;

@@ -2,10 +2,10 @@ use crate::start_menu::StartItem;
 use crate::theme::{rgb, Theme};
 use crate::window_list::TaskWindow;
 use rust_shell_core::{
-    apply_start_acrylic_alpha, make_search_tile_opaque, running_pip, scale_px, split_start_browse,
-    start_scene, taskbar_scene, wrap_tile_label, Rect, StartFocus, StartView, TaskbarLayout,
-    START_GLYPH_STROKE, START_TILE_ICON, TASKBAR_ICON, TASKBAR_START_MARK, TYPE_BODY, TYPE_CAPTION,
-    TYPE_JUMP,
+    apply_start_acrylic_alpha, client_alpha_counts, make_search_tile_opaque, running_pip, scale_px,
+    split_start_browse, start_scene, taskbar_scene, wrap_tile_label, Rect, StartFocus, StartView,
+    TaskbarLayout, START_GLYPH_STROKE, START_TILE_ICON, TASKBAR_ICON, TASKBAR_START_MARK, TYPE_BODY,
+    TYPE_CAPTION, TYPE_JUMP,
 };
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
@@ -1406,6 +1406,11 @@ impl StartBuffer {
         let count = (self.width * self.height) as usize;
         let pixels = unsafe { std::slice::from_raw_parts_mut(self.bits, count * 4) };
         apply_start_acrylic_alpha(pixels, theme.background, theme.footer);
+        let (zero, translucent, opaque) = client_alpha_counts(pixels);
+        eprintln!(
+            "start_backdrop client_alpha zero={zero} translucent={translucent} opaque={opaque} width={} height={}",
+            self.width, self.height
+        );
     }
 
     fn blit_opaque(&self, hdc: HDC) {

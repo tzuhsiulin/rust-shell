@@ -21,6 +21,20 @@ pub fn make_search_tile_opaque(pixels: &mut [u8]) {
     }
 }
 
+pub fn client_alpha_counts(pixels: &[u8]) -> (usize, usize, usize) {
+    let mut zero = 0;
+    let mut translucent = 0;
+    let mut opaque = 0;
+    for pixel in pixels.chunks_exact(4) {
+        match pixel[3] {
+            0 => zero += 1,
+            255 => opaque += 1,
+            _ => translucent += 1,
+        }
+    }
+    (zero, translucent, opaque)
+}
+
 fn pixel_color(pixel: &[u8]) -> u32 {
     u32::from(pixel[0]) | (u32::from(pixel[1]) << 8) | (u32::from(pixel[2]) << 16)
 }
@@ -72,5 +86,20 @@ mod tests {
             assert!(parent_alphas.iter().all(|alpha| *alpha != 0));
             assert!(tile_alphas.iter().all(|alpha| *alpha != 0));
         }
+    }
+
+    #[test]
+    fn acrylic_background_fill_is_not_fully_opaque() {
+        let palette = Palette::flyout(false);
+        let mut pixels = vec![0u8; 16];
+        for pixel in pixels.chunks_exact_mut(4) {
+            write_gdi_pixel(pixel, palette.background);
+        }
+        apply_start_acrylic_alpha(&mut pixels, palette.background, palette.footer);
+        let (zero, translucent, opaque) = client_alpha_counts(&pixels);
+        assert_eq!(zero, 0);
+        assert_eq!(translucent, 4);
+        assert_eq!(opaque, 0);
+        assert!(pixels.chunks_exact(4).all(|pixel| pixel[3] < 255));
     }
 }

@@ -23,6 +23,8 @@ fn main() {
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
+mod backdrop_repro;
+#[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
 mod dpi;
@@ -54,6 +56,9 @@ mod window_list;
 #[cfg(windows)]
 fn windows_main() -> windows::core::Result<()> {
     let dev = std::env::args().any(|arg| arg == "--dev");
+    if std::env::args().any(|arg| arg == "--backdrop-repro") {
+        return backdrop_repro::run();
+    }
     app::run(dev)
 }
 

@@ -141,3 +141,7 @@
 ## 開始功能表 Acrylic 驗證 PR 碰到的項目
 
 #1120、#2094。CI 記錄 `EnableTransparency` 與 `DwmSetWindowAttribute` 結果，並在高對比色塊桌布上截開始功能表。若日誌是 fallback，PR 要寫明效果未在 CI 上成立。
+
+## 開始功能表 Acrylic 重現視窗 PR 碰到的項目
+
+#1120、#2094。先用同一個 DWM Acrylic 設定開一個不清其他內容的空白視窗，客戶區保持透明。重現視窗要走 rust-shell 自己的 Win32 路徑，不要用封送錯誤的腳本視窗。色塊桌布不要在開始功能表後面鋪白底。若空白視窗看得到桌布，問題在我們的繪製；若空白視窗仍不透明，就是這台 CI runner 畫不出效果。

@@ -81,15 +81,16 @@ function Set-AppsTheme([string]$Theme) {
     Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name 'AppsUseLightTheme' -Value $light -Type DWord
 }
 
-function Capture-Start([string]$Theme, [string]$Path) {
+function Capture-Start([string]$Theme, [int]$Dpi, [string]$Scale, [string]$Path) {
     if (-not (Test-Path -LiteralPath $Exe)) {
         throw "missing exe $Exe"
     }
     Set-AppsTheme $Theme
-    $stdoutPath = Join-Path $env:TEMP "rust-shell-start-$Theme-stdout.txt"
-    $stderrPath = Join-Path $env:TEMP "rust-shell-start-$Theme-stderr.txt"
+    $stdoutPath = Join-Path $env:TEMP "rust-shell-start-$Theme-$Scale-stdout.txt"
+    $stderrPath = Join-Path $env:TEMP "rust-shell-start-$Theme-$Scale-stderr.txt"
     Remove-Item -LiteralPath $stdoutPath, $stderrPath -ErrorAction SilentlyContinue
     $env:RUST_SHELL_THEME = $Theme
+    $env:RUST_SHELL_DPI = "$Dpi"
     $env:RUST_SHELL_CAPTURE_DESKTOP = '1'
     $proc = Start-Process -FilePath $Exe -ArgumentList '--dev' -PassThru -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
     try {
@@ -126,9 +127,12 @@ function Capture-Start([string]$Theme, [string]$Path) {
         }
         Write-ShellBackdropLog $stdoutPath $stderrPath
         Remove-Item Env:RUST_SHELL_THEME -ErrorAction SilentlyContinue
+        Remove-Item Env:RUST_SHELL_DPI -ErrorAction SilentlyContinue
         Remove-Item Env:RUST_SHELL_CAPTURE_DESKTOP -ErrorAction SilentlyContinue
     }
 }
 
-Capture-Start 'light' (Join-Path $ProofDir "$Prefix-start-light.png")
-Capture-Start 'dark' (Join-Path $ProofDir "$Prefix-start-dark.png")
+foreach ($theme in @('light', 'dark')) {
+    Capture-Start $theme 96 '100' (Join-Path $ProofDir "$Prefix-start-$theme.png")
+    Capture-Start $theme 144 '150' (Join-Path $ProofDir "$Prefix-start-$theme-150.png")
+}

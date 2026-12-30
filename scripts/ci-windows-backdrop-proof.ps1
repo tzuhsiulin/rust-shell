@@ -25,7 +25,6 @@ function Set-BackdropProofScene {
     $graphics.FillRectangle((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 255, 0, 128))), 0, 0, 640, 1080)
     $graphics.FillRectangle((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 255, 214, 0))), 640, 0, 640, 1080)
     $graphics.FillRectangle((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 0, 200, 83))), 1280, 0, 640, 1080)
-    $graphics.FillRectangle((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 255, 255, 255))), 240, 180, 1440, 720)
     $graphics.Dispose()
     $bmp.Save($wallpaper, [System.Drawing.Imaging.ImageFormat]::Bmp)
     $bmp.Dispose()

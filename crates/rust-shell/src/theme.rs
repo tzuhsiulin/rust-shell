@@ -10,8 +10,8 @@ use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_R
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::WindowsAndMessaging::{
-    SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    GetWindowLongPtrW, SystemParametersInfoW, GWL_EXSTYLE, SPI_GETCLIENTAREAANIMATION,
+    SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WS_EX_LAYERED,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -70,13 +70,14 @@ pub fn effect_settings() -> EffectSettings {
 pub fn apply_fluent_chrome(hwnd: HWND, dark: bool) {
     unsafe {
         let dark_flag: i32 = if dark { 1 } else { 0 };
-        if let Err(error) = DwmSetWindowAttribute(
+        match DwmSetWindowAttribute(
             hwnd,
             DWMWA_USE_IMMERSIVE_DARK_MODE,
             &dark_flag as *const i32 as *const _,
             std::mem::size_of::<i32>() as u32,
         ) {
-            eprintln!("dark mode attribute failed: {error}");
+            Ok(()) => eprintln!("immersive_dark_mode=ok dark={dark}"),
+            Err(error) => eprintln!("immersive_dark_mode=err {error}"),
         }
         let corner = DWMWCP_ROUND;
         if let Err(error) = DwmSetWindowAttribute(
@@ -137,6 +138,14 @@ pub fn apply_start_backdrop(hwnd: HWND, dark: bool) -> bool {
     }
     eprintln!("start_backdrop path=acrylic");
     true
+}
+
+pub fn log_start_window_chrome(hwnd: HWND, before_show: bool) {
+    let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    let layered = ex_style & WS_EX_LAYERED.0 != 0;
+    eprintln!(
+        "start_backdrop before_show={before_show} ex_style={ex_style:#x} ws_ex_layered={layered}"
+    );
 }
 
 fn start_backdrop_allowed() -> bool {
