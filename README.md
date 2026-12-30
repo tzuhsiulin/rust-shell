@@ -38,3 +38,7 @@ cargo test --workspace --locked
 ## 已知風險
 
 目前建置沒有程式碼簽章。Defender 可能誤判。正式發布前要簽章。
+
+## 授權
+
+本專案以 MIT 授權釋出，全文見 [LICENSE](LICENSE)。
