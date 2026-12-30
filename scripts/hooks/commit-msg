@@ -2,6 +2,7 @@
 # Tracked commit-msg hook. Install with:
 #   git config core.hooksPath scripts/hooks
 # or copy to .git/hooks/commit-msg
+# Checks the message, author, and committer.
 set -euo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 python3 "$ROOT/scripts/check_no_personal_identity.py" --message-file "$1"

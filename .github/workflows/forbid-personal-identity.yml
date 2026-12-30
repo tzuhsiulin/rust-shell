@@ -11,10 +11,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Scan commit messages and tracked files
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Scan commit messages, author, committer, and tracked files
         shell: bash
         env:
-          PERSONAL_IDENTITY_HEAD: ${{ github.sha }}
+          PERSONAL_IDENTITY_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -23,3 +24,5 @@ jobs:
             export PERSONAL_IDENTITY_BASE="${{ github.event.before }}"
           fi
           python3 scripts/check_no_personal_identity.py
+          echo "Checked identity for ${PERSONAL_IDENTITY_HEAD}:"
+          git log -1 --format='author %an <%ae>%ncommitter %cn <%ce>' "${PERSONAL_IDENTITY_HEAD}"
