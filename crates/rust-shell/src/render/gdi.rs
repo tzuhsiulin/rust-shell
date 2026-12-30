@@ -2,23 +2,28 @@ use crate::start_menu::StartItem;
 use crate::theme::{rgb, Theme};
 use crate::window_list::TaskWindow;
 use rust_shell_core::{
-    running_pip, scale_px, split_start_browse, start_scene, taskbar_scene, wrap_tile_label, Rect,
-    StartFocus, StartView, TaskbarLayout, START_GLYPH_STROKE, START_TILE_ICON, TASKBAR_ICON,
-    TASKBAR_START_MARK, TYPE_BODY, TYPE_CAPTION, TYPE_JUMP,
+    apply_start_acrylic_alpha, make_search_tile_opaque, running_pip, scale_px, split_start_browse,
+    start_scene, taskbar_scene, wrap_tile_label, Rect, StartFocus, StartView, TaskbarLayout,
+    START_GLYPH_STROKE, START_TILE_ICON, TASKBAR_ICON, TASKBAR_START_MARK, TYPE_BODY, TYPE_CAPTION,
+    TYPE_JUMP,
 };
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint,
-    FillRect, GetStockObject, LineTo, MoveToEx, RoundRect, SelectObject, SetBkMode, SetTextColor,
-    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
-    DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_BOLD, FW_NORMAL, FW_SEMIBOLD, HDC, NULL_BRUSH,
-    OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
+    AlphaBlend, BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, CreateFontW, CreatePen,
+    CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, GetStockObject,
+    LineTo, MoveToEx, RoundRect, SelectObject, SetBkMode, SetTextColor, AC_SRC_ALPHA, AC_SRC_OVER,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
+    DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE,
+    DT_VCENTER, FF_DONTCARE, FW_BOLD, FW_NORMAL, FW_SEMIBOLD, HDC, HGDIOBJ, NULL_BRUSH,
+    OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::System::Ole::{IPicture, OleLoadPicturePath};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DrawIconEx, GetClientRect, SystemParametersInfoW, DI_NORMAL, HICON, SPI_GETDESKWALLPAPER,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    CallWindowProcW, DrawIconEx, GetClientRect, GetSystemMetrics, GetWindowTextLengthW,
+    SendMessageW, SystemParametersInfoW, DI_NORMAL, HICON, SM_CXBORDER, SPI_GETDESKWALLPAPER,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WNDPROC,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +77,7 @@ pub struct StartPaint<'a> {
     pub rows: &'a [rust_shell_core::AllAppsRow],
     pub user_name: &'a str,
     pub icon_for: &'a dyn Fn(&std::path::Path) -> Option<isize>,
+    pub acrylic: bool,
 }
 
 pub struct TaskbarPaint<'a> {
@@ -361,9 +367,20 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
     let mut hits = Vec::new();
     unsafe {
         let mut ps = PAINTSTRUCT::default();
-        let hdc = BeginPaint(hwnd, &mut ps);
+        let window_hdc = BeginPaint(hwnd, &mut ps);
         let mut rect = RECT::default();
         let _ = GetClientRect(hwnd, &mut rect);
+        let width = (rect.right - rect.left).max(1);
+        let height = (rect.bottom - rect.top).max(1);
+        let buffer = if paint.acrylic {
+            StartBuffer::create(window_hdc, width, height)
+        } else {
+            None
+        };
+        let hdc = buffer
+            .as_ref()
+            .map(|buffer| buffer.memory)
+            .unwrap_or(window_hdc);
         fill(hdc, &rect, paint.theme.background);
         stroke_round(hdc, &rect, hairline_color(paint.theme), paint.dpi);
         SetBkMode(hdc, TRANSPARENT);
@@ -435,6 +452,13 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
             paint.dpi,
             scale_px(START_GLYPH_STROKE, paint.dpi).max(2) as f32,
         );
+        if paint.query.trim().is_empty() {
+            let mut cue = search;
+            cue.left += scale_px(36, paint.dpi);
+            SetTextColor(hdc, COLORREF(paint.theme.placeholder));
+            draw_label(hdc, cue, "搜尋應用程式", false);
+            SetTextColor(hdc, COLORREF(paint.theme.foreground));
+        }
         hits.push((search, HitTarget::Search));
 
         if all_apps {
@@ -725,7 +749,8 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
             }
         }
 
-        fill(hdc, &to_win(scene.footer), paint.theme.footer);
+        let footer = to_win(scene.footer);
+        fill(hdc, &footer, paint.theme.footer);
         let footer_line = RECT {
             left: 0,
             top: to_win(scene.footer).top,
@@ -813,6 +838,9 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
         let _ = DeleteObject(body.into());
         let _ = DeleteObject(caption.into());
         let _ = DeleteObject(tile_label.into());
+        if let Some(buffer) = buffer {
+            buffer.blit_acrylic(window_hdc, paint.theme);
+        }
         let _ = EndPaint(hwnd, &ps);
     }
     hits
@@ -1281,6 +1309,203 @@ fn fill(hdc: HDC, rect: &RECT, color: u32) {
         let brush = CreateSolidBrush(COLORREF(color));
         FillRect(hdc, rect, brush);
         let _ = DeleteObject(brush.into());
+    }
+}
+
+struct StartBuffer {
+    memory: HDC,
+    bitmap: windows::Win32::Graphics::Gdi::HBITMAP,
+    old: HGDIOBJ,
+    bits: *mut u8,
+    width: i32,
+    height: i32,
+}
+
+impl StartBuffer {
+    fn create(hdc: HDC, width: i32, height: i32) -> Option<Self> {
+        unsafe {
+            let memory = CreateCompatibleDC(Some(hdc));
+            if memory.is_invalid() {
+                return None;
+            }
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let bitmap =
+                match CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0) {
+                    Ok(bitmap) if !bits.is_null() => bitmap,
+                    _ => {
+                        let _ = DeleteDC(memory);
+                        return None;
+                    }
+                };
+            let old = SelectObject(memory, bitmap.into());
+            Some(Self {
+                memory,
+                bitmap,
+                old,
+                bits: bits.cast(),
+                width,
+                height,
+            })
+        }
+    }
+
+    fn blit_acrylic(&self, hdc: HDC, theme: Theme) {
+        self.apply_alpha(theme);
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        unsafe {
+            let blended = AlphaBlend(
+                hdc,
+                0,
+                0,
+                self.width,
+                self.height,
+                self.memory,
+                0,
+                0,
+                self.width,
+                self.height,
+                blend,
+            );
+            if !blended.as_bool() {
+                let _ = BitBlt(
+                    hdc,
+                    0,
+                    0,
+                    self.width,
+                    self.height,
+                    Some(self.memory),
+                    0,
+                    0,
+                    SRCCOPY,
+                );
+            }
+            SelectObject(self.memory, self.old);
+            let _ = DeleteObject(self.bitmap.into());
+            let _ = DeleteDC(self.memory);
+        }
+    }
+
+    fn apply_alpha(&self, theme: Theme) {
+        let count = (self.width * self.height) as usize;
+        let pixels = unsafe { std::slice::from_raw_parts_mut(self.bits, count * 4) };
+        apply_start_acrylic_alpha(pixels, theme.background, theme.footer);
+    }
+
+    fn blit_opaque(&self, hdc: HDC) {
+        let count = (self.width * self.height) as usize;
+        let pixels = unsafe { std::slice::from_raw_parts_mut(self.bits, count * 4) };
+        make_search_tile_opaque(pixels);
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        unsafe {
+            let blended = AlphaBlend(
+                hdc,
+                0,
+                0,
+                self.width,
+                self.height,
+                self.memory,
+                0,
+                0,
+                self.width,
+                self.height,
+                blend,
+            );
+            if !blended.as_bool() {
+                let _ = BitBlt(
+                    hdc,
+                    0,
+                    0,
+                    self.width,
+                    self.height,
+                    Some(self.memory),
+                    0,
+                    0,
+                    SRCCOPY,
+                );
+            }
+            SelectObject(self.memory, self.old);
+            let _ = DeleteObject(self.bitmap.into());
+            let _ = DeleteDC(self.memory);
+        }
+    }
+}
+
+pub fn paint_search_edit(hwnd: HWND, original_proc: isize, show_placeholder: bool) {
+    unsafe {
+        let mut ps = PAINTSTRUCT::default();
+        let window_hdc = BeginPaint(hwnd, &mut ps);
+        let mut rect = RECT::default();
+        let _ = GetClientRect(hwnd, &mut rect);
+        let width = (rect.right - rect.left).max(1);
+        let height = (rect.bottom - rect.top).max(1);
+        if let Some(buffer) = StartBuffer::create(window_hdc, width, height) {
+            fill(buffer.memory, &rect, Theme::flyout().muted);
+            if original_proc != 0 {
+                let proc: WNDPROC = std::mem::transmute(original_proc);
+                let _ = CallWindowProcW(
+                    proc,
+                    hwnd,
+                    0x0318,
+                    WPARAM(buffer.memory.0 as usize),
+                    LPARAM(4),
+                );
+            }
+            if show_placeholder && GetWindowTextLengthW(hwnd) == 0 {
+                draw_search_placeholder(buffer.memory, hwnd, rect);
+            }
+            buffer.blit_opaque(window_hdc);
+        }
+        let _ = EndPaint(hwnd, &ps);
+    }
+}
+
+fn draw_search_placeholder(hdc: HDC, hwnd: HWND, mut rect: RECT) {
+    unsafe {
+        let margins = SendMessageW(hwnd, 0x00D4, Some(WPARAM(0)), Some(LPARAM(0))).0 as u32;
+        let left_margin = (margins & 0xFFFF) as i32;
+        let caret_w = GetSystemMetrics(SM_CXBORDER).max(1);
+        rect.left += left_margin + caret_w;
+        let theme = Theme::flyout();
+        let font = SendMessageW(hwnd, 0x0031, Some(WPARAM(0)), Some(LPARAM(0)));
+        let old = if font.0 == 0 {
+            HGDIOBJ::default()
+        } else {
+            SelectObject(hdc, HGDIOBJ(font.0 as *mut _))
+        };
+        let _ = SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, COLORREF(theme.placeholder));
+        let mut cue: Vec<u16> = "搜尋應用程式".encode_utf16().collect();
+        let _ = DrawTextW(
+            hdc,
+            &mut cue,
+            &mut rect,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
+        if font.0 != 0 {
+            SelectObject(hdc, old);
+        }
     }
 }
 

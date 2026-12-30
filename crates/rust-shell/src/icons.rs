@@ -62,15 +62,19 @@ impl Default for IconCache {
 }
 
 impl IconCache {
-    pub fn get(&self, path: &Path) -> Option<isize> {
-        self.get_sized(path, true)
-    }
-
     pub fn get_sized(&self, path: &Path, large: bool) -> Option<isize> {
         self.icons
             .get(&(path.to_path_buf(), large))
             .copied()
             .filter(|handle| *handle != 0)
+    }
+
+    pub fn snapshot(&self, large: bool) -> HashMap<PathBuf, isize> {
+        self.icons
+            .iter()
+            .filter(|((_, is_large), handle)| *is_large == large && **handle != 0)
+            .map(|((path, _), handle)| (path.clone(), *handle))
+            .collect()
     }
 
     pub fn request(&mut self, path: PathBuf, hwnd: isize) {
@@ -553,7 +557,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(8);
         while Instant::now() < deadline {
             cache.drain();
-            if let Some(handle) = cache.get(path) {
+            if let Some(handle) = cache.get_sized(path, true) {
                 return handle;
             }
             thread::sleep(Duration::from_millis(40));

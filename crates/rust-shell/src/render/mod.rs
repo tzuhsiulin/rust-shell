@@ -10,7 +10,10 @@ mod gdi;
 mod stroke;
 
 pub use composition::CompositionEffects;
-pub use gdi::{paint_desktop, paint_start, paint_taskbar, HitTarget, StartPaint, TaskbarPaint};
+pub use gdi::{
+    paint_desktop, paint_search_edit, paint_start, paint_taskbar, HitTarget, StartPaint,
+    TaskbarPaint,
+};
 
 use rust_shell_core::{EffectSettings, EffectsLayer, NullEffects};
 

@@ -4,12 +4,12 @@ use crate::icons::{current_user_name, IconCache, WM_START_ICONS};
 use crate::ime::start_ex_style;
 use crate::launch::{detach_console_and_sanitize_stdio, spawn_quiet};
 use crate::render::{
-    paint_desktop as gdi_paint_desktop, paint_start, paint_taskbar as gdi_paint_taskbar, HitTarget,
-    ShellEffects, StartPaint, TaskbarPaint,
+    paint_desktop as gdi_paint_desktop, paint_search_edit, paint_start,
+    paint_taskbar as gdi_paint_taskbar, HitTarget, ShellEffects, StartPaint, TaskbarPaint,
 };
 use crate::start_menu::{enumerate_start_menu, launch_start_item, StartItem};
 use crate::taskbar;
-use crate::theme::{apply_fluent_chrome, effect_settings, Theme};
+use crate::theme::{apply_start_backdrop, effect_settings, Theme};
 use crate::window_list::{activate_window, enumerate_task_windows, TaskWindow};
 use rust_shell_core::{
     all_apps_rows, filter_start_indices, jump_key_enabled, jump_keys, next_enabled_jump_key,
@@ -22,8 +22,7 @@ use std::path::PathBuf;
 use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateSolidBrush, DrawTextW, GetDC, InvalidateRect, ReleaseDC, SelectObject, SetBkColor,
-    SetBkMode, SetTextColor, DT_LEFT, DT_SINGLELINE, DT_VCENTER, HGDIOBJ, TRANSPARENT,
+    CreateSolidBrush, InvalidateRect, SetBkColor, SetTextColor, UpdateWindow,
 };
 use windows::Win32::System::Shutdown::{
     ExitWindowsEx, EWX_LOGOFF, EWX_REBOOT, EWX_SHUTDOWN, SHUTDOWN_REASON,
@@ -34,15 +33,36 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetClientRect, GetMessageW, GetSystemMetrics, GetWindowTextLengthW, GetWindowTextW, HideCaret,
-    LoadCursorW, RegisterClassW, SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowCaret,
-    ShowWindow, TranslateMessage, EN_CHANGE, ES_AUTOHSCROLL, GWLP_WNDPROC, HMENU, IDC_ARROW, MSG,
-    SET_WINDOW_POS_FLAGS, SM_CXBORDER, SWP_NOZORDER, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_COMMAND,
-    WM_CTLCOLOREDIT, WM_DESTROY, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONUP, WM_PAINT, WM_SETFOCUS,
-    WNDCLASSW, WNDPROC, WS_CHILD, WS_POPUP, WS_VISIBLE,
+    GetClientRect, GetMessageW, GetWindowTextLengthW, GetWindowTextW, LoadCursorW, RegisterClassW,
+    SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, CS_DROPSHADOW,
+    EN_CHANGE, ES_AUTOHSCROLL, GWLP_WNDPROC, HMENU, IDC_ARROW, MSG, SET_WINDOW_POS_FLAGS,
+    SWP_NOZORDER, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONUP, WM_PAINT, WM_SETFOCUS, WNDCLASSW,
+    WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_POPUP, WS_VISIBLE,
 };
 
 const START_CLASS: windows::core::PCWSTR = w!("RustShellStart");
+
+struct StartPaintSnapshot {
+    dpi: u32,
+    items: Vec<StartItem>,
+    visible: Vec<usize>,
+    recommended_count: usize,
+    query: String,
+    focus: StartFocus,
+    hover: Option<HitTarget>,
+    pressed: Option<HitTarget>,
+    power_open: bool,
+    all_apps: bool,
+    scroll: i32,
+    jump_open: bool,
+    jump_progress: f32,
+    scrollbar_visible: bool,
+    rows: Vec<AllAppsRow>,
+    user_name: String,
+    icons: std::collections::HashMap<std::path::PathBuf, isize>,
+    acrylic: bool,
+}
 
 thread_local! {
     static STATE: RefCell<AppState> = RefCell::new(AppState::default());
@@ -82,6 +102,7 @@ struct AppState {
     clock: String,
     date: String,
     search_brush: isize,
+    start_acrylic: bool,
     effects: Option<ShellEffects>,
 }
 
@@ -471,7 +492,7 @@ fn open_start() -> windows::core::Result<()> {
             start_ex_style(),
             START_CLASS,
             w!("rust-shell start"),
-            WS_POPUP,
+            WS_POPUP | WS_CLIPCHILDREN,
             popup_left,
             popup_top,
             width,
@@ -481,10 +502,11 @@ fn open_start() -> windows::core::Result<()> {
             Some(instance),
             None,
         )?;
-        apply_fluent_chrome(hwnd, theme.dark);
+        let acrylic = apply_start_backdrop(hwnd, theme.dark);
         STATE.with(|state| {
             let mut state = state.borrow_mut();
             state.start = hwnd.0 as isize;
+            state.start_acrylic = acrylic;
             state.start_items = items;
             state.start_query.clear();
             state.start_focus = StartFocus::Search;
@@ -598,58 +620,28 @@ unsafe extern "system" fn edit_proc(
             _ => {}
         }
     }
+    let acrylic = STATE.with(|state| state.borrow().start_acrylic);
+    if acrylic && msg == WM_ERASEBKGND {
+        return LRESULT(1);
+    }
+    if acrylic && msg == WM_PAINT {
+        let empty = unsafe { GetWindowTextLengthW(hwnd) == 0 };
+        paint_search_edit(
+            hwnd,
+            EDIT_PROC.load(std::sync::atomic::Ordering::SeqCst),
+            empty,
+        );
+        return LRESULT(0);
+    }
     let previous = EDIT_PROC.load(std::sync::atomic::Ordering::SeqCst);
     let proc: WNDPROC = std::mem::transmute(previous);
     let result = CallWindowProcW(proc, hwnd, msg, wparam, lparam);
-    if msg == WM_PAINT {
-        paint_search_placeholder(hwnd);
-    } else if msg == WM_SETFOCUS || msg == WM_KILLFOCUS || msg == WM_KEYDOWN {
+    if msg == WM_SETFOCUS || msg == WM_KILLFOCUS || msg == WM_KEYDOWN {
         unsafe {
             let _ = InvalidateRect(Some(hwnd), None, true);
         }
     }
     result
-}
-
-fn paint_search_placeholder(hwnd: HWND) {
-    unsafe {
-        if GetWindowTextLengthW(hwnd) > 0 {
-            return;
-        }
-        let _ = HideCaret(Some(hwnd));
-        let hdc = GetDC(Some(hwnd));
-        if hdc.is_invalid() {
-            let _ = ShowCaret(Some(hwnd));
-            return;
-        }
-        let mut rect = RECT::default();
-        let _ = GetClientRect(hwnd, &mut rect);
-        let margins = SendMessageW(hwnd, 0x00D4, Some(WPARAM(0)), Some(LPARAM(0))).0 as u32;
-        let left_margin = (margins & 0xFFFF) as i32;
-        let caret_w = GetSystemMetrics(SM_CXBORDER).max(1);
-        rect.left += left_margin + caret_w;
-        let theme = Theme::flyout();
-        let font = SendMessageW(hwnd, 0x0031, Some(WPARAM(0)), Some(LPARAM(0)));
-        let old = if font.0 == 0 {
-            HGDIOBJ::default()
-        } else {
-            SelectObject(hdc, HGDIOBJ(font.0 as *mut _))
-        };
-        let _ = SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, COLORREF(theme.placeholder));
-        let mut cue: Vec<u16> = "搜尋應用程式".encode_utf16().collect();
-        let _ = DrawTextW(
-            hdc,
-            &mut cue,
-            &mut rect,
-            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
-        );
-        if font.0 != 0 {
-            SelectObject(hdc, old);
-        }
-        let _ = ReleaseDC(Some(hwnd), hdc);
-        let _ = ShowCaret(Some(hwnd));
-    }
 }
 
 fn start_popup_origin(taskbar: HWND, dpi: u32, width: i32, height: i32) -> (i32, i32) {
@@ -770,6 +762,7 @@ fn close_start() {
         let hwnd = state.start;
         state.start = 0;
         state.start_edit = 0;
+        state.start_acrylic = false;
         state.start_query.clear();
         hwnd
     });
@@ -792,6 +785,7 @@ fn register_start() -> windows::core::Result<()> {
     unsafe {
         let instance = crate::win::module_instance()?;
         let class = WNDCLASSW {
+            style: CS_DROPSHADOW,
             lpfnWndProc: Some(start_proc),
             hInstance: instance,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
@@ -812,8 +806,15 @@ unsafe extern "system" fn start_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_ERASEBKGND => {
+            if STATE.with(|state| state.borrow().start_acrylic) {
+                LRESULT(1)
+            } else {
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
+        }
         WM_PAINT => {
-            STATE.with(|state| {
+            let snapshot = STATE.with(|state| {
                 let mut state = state.borrow_mut();
                 let dpi = dpi_for_window(hwnd);
                 if state.icons.drain() {
@@ -829,32 +830,59 @@ unsafe extern "system" fn start_proc(
                 } else {
                     Vec::new()
                 };
-                let hits = {
-                    let icon_for = |path: &std::path::Path| state.icons.get(path);
-                    let paint = StartPaint {
-                        theme: Theme::flyout(),
-                        dpi,
-                        items: &state.start_items,
-                        visible: &state.start_visible,
-                        recommended_count: state.recommended_count,
-                        query: &state.start_query,
-                        focus: state.start_focus,
-                        hover: state.start_hover.clone(),
-                        pressed: state.start_pressed.clone(),
-                        power_open: state.power_open,
-                        all_apps: state.all_apps,
-                        scroll: state.start_scroll,
-                        jump_open: state.jump_open,
-                        jump_progress: jump_progress(&state),
-                        scrollbar_visible: state.scrollbar_visible,
-                        rows: &rows,
-                        user_name: &state.user_name,
-                        icon_for: &icon_for,
-                    };
-                    paint_start(hwnd, &paint)
-                };
-                state.start_hits = hits;
+                StartPaintSnapshot {
+                    dpi,
+                    items: state.start_items.clone(),
+                    visible: state.start_visible.clone(),
+                    recommended_count: state.recommended_count,
+                    query: state.start_query.clone(),
+                    focus: state.start_focus,
+                    hover: state.start_hover.clone(),
+                    pressed: state.start_pressed.clone(),
+                    power_open: state.power_open,
+                    all_apps: state.all_apps,
+                    scroll: state.start_scroll,
+                    jump_open: state.jump_open,
+                    jump_progress: jump_progress(&state),
+                    scrollbar_visible: state.scrollbar_visible,
+                    rows,
+                    user_name: state.user_name.clone(),
+                    icons: state.icons.snapshot(true),
+                    acrylic: state.start_acrylic,
+                }
             });
+            let icon_for = |path: &std::path::Path| snapshot.icons.get(path).copied();
+            let paint = StartPaint {
+                theme: Theme::flyout(),
+                dpi: snapshot.dpi,
+                items: &snapshot.items,
+                visible: &snapshot.visible,
+                recommended_count: snapshot.recommended_count,
+                query: &snapshot.query,
+                focus: snapshot.focus,
+                hover: snapshot.hover.clone(),
+                pressed: snapshot.pressed.clone(),
+                power_open: snapshot.power_open,
+                all_apps: snapshot.all_apps,
+                scroll: snapshot.scroll,
+                jump_open: snapshot.jump_open,
+                jump_progress: snapshot.jump_progress,
+                scrollbar_visible: snapshot.scrollbar_visible,
+                rows: &snapshot.rows,
+                user_name: &snapshot.user_name,
+                icon_for: &icon_for,
+                acrylic: snapshot.acrylic,
+            };
+            let hits = paint_start(hwnd, &paint);
+            STATE.with(|state| state.borrow_mut().start_hits = hits);
+            let edit = STATE.with(|state| state.borrow().start_edit);
+            if edit != 0 {
+                unsafe {
+                    let edit = HWND(edit as *mut _);
+                    let _ = InvalidateRect(Some(edit), None, true);
+                    let _ = UpdateWindow(edit);
+                }
+            }
             LRESULT(0)
         }
         WM_COMMAND => {
@@ -942,6 +970,7 @@ unsafe extern "system" fn start_proc(
                 let mut state = state.borrow_mut();
                 state.start = 0;
                 state.start_edit = 0;
+                state.start_acrylic = false;
             });
             LRESULT(0)
         }

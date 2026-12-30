@@ -49,12 +49,24 @@ function Save-WindowPng([IntPtr]$Hwnd, [string]$Path) {
     $height = [Math]::Max(1, $rect.Bottom - $rect.Top)
     $bmp = New-Object System.Drawing.Bitmap $width, $height
     $graphics = [System.Drawing.Graphics]::FromImage($bmp)
-    $hdc = $graphics.GetHdc()
-    $printed = [StartShotNative]::PrintWindow($Hwnd, $hdc, 2)
-    $graphics.ReleaseHdc($hdc)
-    if (-not $printed) {
-        $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bmp.Size)
-    }
+    $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bmp.Size)
+    $graphics.Dispose()
+    $bmp.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Dispose()
+    return (Test-Path -LiteralPath $Path)
+}
+
+function Save-PaddedStartPng([IntPtr]$Hwnd, [string]$Path) {
+    $rect = New-Object 'StartShotNative+RECT'
+    if (-not [StartShotNative]::GetWindowRect($Hwnd, [ref]$rect)) { return $false }
+    $pad = 24
+    $left = [Math]::Max(0, $rect.Left - $pad)
+    $top = [Math]::Max(0, $rect.Top - $pad)
+    $width = [Math]::Max(1, ($rect.Right - $rect.Left) + ($pad * 2))
+    $height = [Math]::Max(1, ($rect.Bottom - $rect.Top) + ($pad * 2))
+    $bmp = New-Object System.Drawing.Bitmap $width, $height
+    $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+    $graphics.CopyFromScreen($left, $top, 0, 0, $bmp.Size)
     $graphics.Dispose()
     $bmp.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
     $bmp.Dispose()
@@ -99,7 +111,10 @@ function Capture-Start([string]$Theme, [string]$Path) {
         if ($start -eq [IntPtr]::Zero) { throw "no Start window for $Theme" }
         Start-Sleep -Seconds 3
         if (-not (Save-WindowPng $start $Path)) { throw "capture failed for $Theme" }
+        $desktopPath = $Path -replace '\.png$', '-desktop.png'
+        if (-not (Save-PaddedStartPng $start $desktopPath)) { throw "desktop capture failed for $Theme" }
         Write-Host "screenshot=$Path"
+        Write-Host "screenshot=$desktopPath"
     }
     finally {
         if ($proc -and -not $proc.HasExited) {

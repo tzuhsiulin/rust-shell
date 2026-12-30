@@ -90,6 +90,41 @@ function Save-WindowPng([IntPtr]$Hwnd, [string]$Path) {
     return (Test-Path -LiteralPath $Path)
 }
 
+function Save-StartPng([IntPtr]$Hwnd, [string]$Path) {
+    if ($Hwnd -eq [IntPtr]::Zero -or -not [TaskbarShotNative]::IsWindow($Hwnd)) { return $false }
+    $rect = New-Object 'TaskbarShotNative+RECT'
+    if (-not [TaskbarShotNative]::GetWindowRect($Hwnd, [ref]$rect)) { return $false }
+    $width = [Math]::Max(1, $rect.Right - $rect.Left)
+    $height = [Math]::Max(1, $rect.Bottom - $rect.Top)
+    $bmp = New-Object System.Drawing.Bitmap $width, $height
+    $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+    $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bmp.Size)
+    $graphics.Dispose()
+    $bmp.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Dispose()
+    Write-Host ("screenshot={0} size={1}x{2}" -f $Path, $width, $height)
+    return (Test-Path -LiteralPath $Path)
+}
+
+function Save-PaddedStartPng([IntPtr]$Hwnd, [string]$Path) {
+    if ($Hwnd -eq [IntPtr]::Zero -or -not [TaskbarShotNative]::IsWindow($Hwnd)) { return $false }
+    $rect = New-Object 'TaskbarShotNative+RECT'
+    if (-not [TaskbarShotNative]::GetWindowRect($Hwnd, [ref]$rect)) { return $false }
+    $pad = 24
+    $left = [Math]::Max(0, $rect.Left - $pad)
+    $top = [Math]::Max(0, $rect.Top - $pad)
+    $width = [Math]::Max(1, ($rect.Right - $rect.Left) + ($pad * 2))
+    $height = [Math]::Max(1, ($rect.Bottom - $rect.Top) + ($pad * 2))
+    $bmp = New-Object System.Drawing.Bitmap $width, $height
+    $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+    $graphics.CopyFromScreen($left, $top, 0, 0, $bmp.Size)
+    $graphics.Dispose()
+    $bmp.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Dispose()
+    Write-Host ("screenshot={0} size={1}x{2}" -f $Path, $width, $height)
+    return (Test-Path -LiteralPath $Path)
+}
+
 function Save-ScreenPng([string]$Path) {
     $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
@@ -277,13 +312,17 @@ function Capture-TaskbarDesktop([string]$Theme, [int]$Dpi, [string]$Scale) {
         if ($start -eq [IntPtr]::Zero) { throw "no Start window for $Theme $Scale" }
         Start-Sleep -Milliseconds 400
         $openPath = Join-Path $ProofDir "$stem-start-open.png"
-        if (-not (Save-WindowPng $start $openPath)) {
+        if (-not (Save-StartPng $start $openPath)) {
             throw "start open capture failed for $Theme $Scale"
+        }
+        $desktopPath = Join-Path $ProofDir "$stem-start-open-desktop.png"
+        if (-not (Save-PaddedStartPng $start $desktopPath)) {
+            throw "start desktop capture failed for $Theme $Scale"
         }
         Start-Sleep -Milliseconds 220
         $startLate = [TaskbarShotNative]::FindWindow('RustShellStart', [NullString]::Value)
         $latePath = Join-Path $ProofDir "$stem-start-open-late.png"
-        if ($startLate -ne [IntPtr]::Zero -and (Save-WindowPng $startLate $latePath)) {
+        if ($startLate -ne [IntPtr]::Zero -and (Save-StartPng $startLate $latePath)) {
             Write-Host "start_late=$latePath"
         } elseif (Test-Path -LiteralPath $openPath) {
             Copy-Item -LiteralPath $openPath -Destination $latePath -Force

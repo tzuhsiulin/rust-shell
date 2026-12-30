@@ -3,6 +3,7 @@
 //! Win32 calls stay in the `rust-shell` and `rust-shell-guard` binaries so this
 //! crate can be unit-tested on any host, including CI.
 
+pub mod acrylic;
 pub mod all_apps;
 pub mod clock;
 pub mod crash;
@@ -22,6 +23,7 @@ pub mod tray_glyphs;
 pub mod tray_notify;
 pub mod window_filter;
 
+pub use acrylic::{apply_start_acrylic_alpha, make_search_tile_opaque};
 pub use all_apps::{
     all_apps_group, all_apps_groups, all_apps_rows, jump_key_enabled, jump_keys,
     next_enabled_jump_key, sort_all_apps_indices, AllAppsGroup, AllAppsRow, JUMP_EMPTY_ALPHA,

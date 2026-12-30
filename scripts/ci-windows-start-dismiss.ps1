@@ -134,7 +134,11 @@ try {
         Write-Host ("label={0} path=esc_edit closed={1} skipped_because_start_esc_worked=true" -f $Label, $escEditClosed)
     }
 
-    if ($proc.HasExited) { throw "shell exited during Esc probe for $Label" }
+    if ($proc.HasExited) {
+        Write-Host ("stdout={0}" -f ((Get-Content -LiteralPath $stdoutPath -ErrorAction SilentlyContinue) -join "`n"))
+        Write-Host ("stderr={0}" -f ((Get-Content -LiteralPath $stderrPath -ErrorAction SilentlyContinue) -join "`n"))
+        throw "shell exited during Esc probe for $Label"
+    }
     if (-not $escStartClosed -and -not $escEditClosed) {
         throw "Esc did not close Start for $Label"
     }
