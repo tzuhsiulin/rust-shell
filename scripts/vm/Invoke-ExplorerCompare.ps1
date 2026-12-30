@@ -44,8 +44,8 @@ finally {
 
 $guestOut = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
     param($Runs, $IdleSeconds)
-    if ($env:COMPUTERNAME -eq 'HOST-PC') {
-        throw "Guest reported physical PC name HOST-PC"
+    if ($env:COMPUTERNAME -ne 'RustShellTest') {
+        throw "Guest computer name must be RustShellTest, got $($env:COMPUTERNAME)"
     }
     $exe = 'C:\Program Files\rust-shell\rust-shell.exe'
     $script = 'C:\Program Files\rust-shell\ci-windows-explorer-compare.ps1'
