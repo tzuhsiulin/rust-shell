@@ -1,6 +1,12 @@
 ﻿# rust-shell
 
-用 Rust 與官方 `windows` crate 做的 Windows shell 替代方案。目標是取代登入後的 `explorer.exe`，提供桌面、工作列與開始功能表。
+用 Rust 與官方 `windows` crate 做的 Windows shell 替代方案。
+
+## 目標
+
+取代登入後的 `explorer.exe`，並接手 explorer 作為 shell 的全部功能。每一項功能都要比 explorer 的對應功能更快、更輕，或在該功能自己的指標上更好。一項功能只有在實測贏過 explorer 之後才算完成。沒有量到的數字標「未量測」。
+
+對照表見 [explorer 功能對照](docs/explorer-parity.md)。基準見 [專案基準](docs/project-context.md)。
 
 實際把某個帳戶的 shell 換掉，只能在 Hyper-V VM `RustShellTest` 裡做。不要在實體機上更換 shell。
 
@@ -28,6 +34,9 @@ cargo test --workspace --locked
 
 ## 文件
 
+- [專案基準](docs/project-context.md)
+- [explorer 功能對照](docs/explorer-parity.md)
+- [explorer 比較結果](docs/explorer-compare-results.md)
 - [擁有者準備事項](docs/owner-setup.md)
 - [Guard 與退回 Explorer](docs/guard.md)
 - [VM 測試](docs/vm-testing.md)
@@ -35,6 +44,7 @@ cargo test --workspace --locked
 - [WinRust 議題對照](docs/winrust-lessons.md)
 - [研究報告](docs/research/winrust-critique-and-ui.md)
 - [提交與合併訊息](docs/commit-hygiene.md)
+- [Backlog](docs/backlog.md)
 
 ## 已知風險
 

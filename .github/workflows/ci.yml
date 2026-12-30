@@ -97,3 +97,16 @@ jobs:
           git worktree add --detach "$env:RUNNER_TEMP\public-main" a9c402fe02db11eb45af2f8bc9f489acd48f1abc
           cargo build --workspace --release --locked --manifest-path "$env:RUNNER_TEMP\public-main\Cargo.toml" --target-dir "$env:RUNNER_TEMP\public-main-target"
           powershell -File scripts/ci-windows-perf.ps1 -Exe "$env:RUNNER_TEMP\public-main-target\release\rust-shell.exe" -Runs 5 -Label public-main
+      - name: Compare explorer and rust-shell
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'explorer-compare'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          powershell -File scripts/ci-windows-explorer-compare.ps1 -RustShellExe ".\target\release\rust-shell.exe" -Runs 3 -IdleSeconds 60 -DropWarmup -OutDir $out
+      - name: Upload explorer comparison
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: explorer-compare
+          path: ${{ runner.temp }}/explorer-compare
+          if-no-files-found: warn

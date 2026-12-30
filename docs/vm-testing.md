@@ -34,3 +34,14 @@ cargo build --workspace --release --locked
 - 開啟設定
 
 這些步驟寫在 `.cursor/skills/verify-rust-shell/SKILL.md`。
+
+## explorer 比較量測
+
+只在 VM `RustShellTest` 跑。腳本會把比較程式複製進客體，對 explorer 與 rust-shell 量同一組指標。沒跑到的列標未量測。
+
+```powershell
+cargo build --workspace --release --locked
+.\scripts\vm\Invoke-ExplorerCompare.ps1 -VmName RustShellTest
+```
+
+結果寫在 `test-results/compare-<timestamp>/`。不要在實體機更換 shell。

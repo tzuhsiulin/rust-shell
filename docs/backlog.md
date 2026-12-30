@@ -1,6 +1,6 @@
 # Backlog
 
-下列項目都還在 backlog，尚未開始。每一項對應一個 GitHub issue。
+下列項目都還在 backlog，尚未開始。每一項對應一個 GitHub issue。explorer 對照見 [`docs/explorer-parity.md`](explorer-parity.md)。
 
 ## 日常使用
 

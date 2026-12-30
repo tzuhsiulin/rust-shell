@@ -149,3 +149,7 @@
 ## 工作列 Mica PR 碰到的項目
 
 #1120、#2094、#4025、#4605、#3945。工作列用 DWM `DWMSBT_MAINWINDOW` 畫 Mica，並以半透明 Fluent 色罩維持對比。高對比、關閉透明效果、或 DWM 呼叫失敗時，退回不透明 Fluent 工作列。不使用 `WS_EX_LAYERED`。工作列只在 `WM_PAINT` 重畫。效果可關。每個工作列用自己的 DPI。CI 記錄 `taskbar_backdrop` 的 `EnableTransparency`、`DwmSetWindowAttribute` 與 `path=mica` 或 `path=fallback`，並在同一張高對比色塊桌布上截工作列。若日誌是 fallback，或色塊沒有透進工作列，PR 要寫明效果未在 CI 上成立。
+
+## explorer 對照與比較量測 PR 碰到的項目
+
+#3893、#4059、#4385、#4014、#2455、#4464、#1171、#3770、#3783、#294、#1424、#4604。這個 PR 只寫對照表、比較腳本與 backlog 索引，不改 shell 執行路徑。比較腳本在 CI 用 `--dev`，不更換 runner 的 shell。VM 腳本只接受 `RustShellTest`。
