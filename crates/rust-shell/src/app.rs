@@ -34,14 +34,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetClientRect, GetMessageW, GetWindowTextLengthW, GetWindowTextW, LoadCursorW, RegisterClassW,
-    SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, CS_DROPSHADOW,
-    EN_CHANGE, ES_AUTOHSCROLL, GWLP_WNDPROC, HMENU, IDC_ARROW, MSG, SET_WINDOW_POS_FLAGS,
-    SWP_NOZORDER, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONUP, WM_PAINT, WM_SETFOCUS, WNDCLASSW,
-    WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_POPUP, WS_VISIBLE,
+    PostMessageW, SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
+    CS_DROPSHADOW, EN_CHANGE, ES_AUTOHSCROLL, GWLP_WNDPROC, HMENU, IDC_ARROW, MSG,
+    SET_WINDOW_POS_FLAGS, SWP_NOZORDER, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_COMMAND,
+    WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONUP, WM_PAINT,
+    WM_SETFOCUS, WNDCLASSW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_POPUP, WS_VISIBLE,
 };
 
 const START_CLASS: windows::core::PCWSTR = w!("RustShellStart");
+const WM_START_DEACTIVATE: u32 = WM_APP + 8;
 
 struct TaskbarPaintSnapshot {
     dpi: u32,
@@ -824,6 +825,17 @@ fn start_deactivate(other: HWND) {
     close_start();
 }
 
+fn queue_start_deactivate(hwnd: HWND, other: HWND) {
+    unsafe {
+        let _ = PostMessageW(
+            Some(hwnd),
+            WM_START_DEACTIVATE,
+            WPARAM(0),
+            LPARAM(other.0 as isize),
+        );
+    }
+}
+
 fn register_start() -> windows::core::Result<()> {
     unsafe {
         let instance = crate::win::module_instance()?;
@@ -1004,6 +1016,16 @@ unsafe extern "system" fn start_proc(
         }
         WM_ACTIVATE => {
             if (wparam.0 as u32) & 0xFFFF == WA_INACTIVE {
+                // Destroying the Start HWND inside WM_ACTIVATE can tear down the
+                // process after focus moves to another window. Close on the next
+                // turn of the message loop instead.
+                queue_start_deactivate(hwnd, HWND(lparam.0 as *mut _));
+            }
+            LRESULT(0)
+        }
+        WM_START_DEACTIVATE => {
+            let current = STATE.with(|state| state.borrow().start);
+            if current == hwnd.0 as isize {
                 start_deactivate(HWND(lparam.0 as *mut _));
             }
             LRESULT(0)
