@@ -20,6 +20,7 @@ use rust_shell_core::{
 };
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -46,6 +47,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const START_CLASS: windows::core::PCWSTR = w!("RustShellStart");
 const WM_START_DEACTIVATE: u32 = WM_APP + 8;
+const WM_START_MOTION_TICK: u32 = WM_APP + 9;
 
 thread_local! {
     static REFRESHING_TASKBAR: Cell<bool> = const { Cell::new(false) };
@@ -113,6 +115,7 @@ struct AppState {
     jump_closing: bool,
     jump_anim_ms: u32,
     start_motion_ms: u32,
+    start_motion_started: Option<Instant>,
     start_closing: bool,
     start_rest_x: i32,
     start_rest_y: i32,
@@ -634,6 +637,7 @@ fn open_start() -> windows::core::Result<()> {
             state.jump_closing = false;
             state.jump_anim_ms = 150;
             state.start_motion_ms = if animate { 0 } else { START_MOTION_MS };
+            state.start_motion_started = if animate { Some(Instant::now()) } else { None };
             state.start_closing = false;
             state.start_rest_x = popup_left;
             state.start_rest_y = popup_top;
@@ -652,15 +656,15 @@ fn open_start() -> windows::core::Result<()> {
             }
         });
         create_search_edit(hwnd, dpi)?;
+        let _ = ShowWindow(hwnd, SW_SHOW);
         if animate {
             eprintln!(
                 "start_motion path=slide opening=true duration_ms={START_MOTION_MS} offset_px={offset}"
             );
-            let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(hwnd), 5, 16, None);
+            arm_start_motion(hwnd);
         } else {
             eprintln!("start_motion path=instant opening=true");
         }
-        let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetFocus(Some(hwnd));
         STATE.with(|state| {
             let edit = state.borrow().start_edit;
@@ -837,7 +841,7 @@ fn resize_start_popup() {
             dpi,
             width,
             height,
-            state.start_motion_ms,
+            start_motion_elapsed_ms(&state),
             state.start_closing,
         ))
     });
@@ -930,6 +934,7 @@ fn close_start() {
         if start_allows_animation_locked(&state) {
             state.start_closing = true;
             state.start_motion_ms = 0;
+            state.start_motion_started = Some(Instant::now());
             Some((hwnd, true))
         } else {
             state.start = 0;
@@ -944,14 +949,7 @@ fn close_start() {
     };
     if animate {
         eprintln!("start_motion path=slide opening=false duration_ms={START_MOTION_MS}");
-        unsafe {
-            let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(
-                Some(HWND(hwnd as *mut _)),
-                5,
-                16,
-                None,
-            );
-        }
+        arm_start_motion(HWND(hwnd as *mut _));
     } else {
         eprintln!("start_motion path=instant opening=false");
         unsafe {
@@ -976,6 +974,7 @@ fn finish_close_start(hwnd: HWND) {
             state.start_edit = 0;
             state.start_acrylic = false;
             state.start_closing = false;
+            state.start_motion_started = None;
             state.start_query.clear();
         }
     });
@@ -984,19 +983,54 @@ fn finish_close_start(hwnd: HWND) {
     }
 }
 
+fn start_motion_elapsed_ms(state: &AppState) -> u32 {
+    state
+        .start_motion_started
+        .map(|started| started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32)
+        .unwrap_or(state.start_motion_ms)
+}
+
+fn arm_start_motion(hwnd: HWND) {
+    unsafe {
+        let timer = windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(hwnd), 5, 16, None);
+        eprintln!("start_motion timer={timer}");
+    }
+    let bits = hwnd.0 as isize;
+    let _ = std::thread::Builder::new()
+        .name("start-motion".into())
+        .spawn(move || {
+            for _ in 0..16 {
+                std::thread::sleep(Duration::from_millis(16));
+                let posted = unsafe {
+                    PostMessageW(
+                        Some(HWND(bits as *mut _)),
+                        WM_START_MOTION_TICK,
+                        WPARAM(0),
+                        LPARAM(0),
+                    )
+                };
+                if posted.is_err() {
+                    break;
+                }
+            }
+        });
+}
+
 fn start_motion_tick(hwnd: HWND) {
     let step = STATE.with(|state| {
         let mut state = state.borrow_mut();
         if state.start != hwnd.0 as isize {
             return None;
         }
-        state.start_motion_ms = state.start_motion_ms.saturating_add(16);
+        let elapsed = start_motion_elapsed_ms(&state);
+        state.start_motion_ms = elapsed;
         let dpi = dpi_for_window(hwnd);
         let offset = scale_px(START_MOTION_OFFSET_PX, dpi);
-        let dy = start_motion_offset(state.start_motion_ms, !state.start_closing, offset);
-        let finished = state.start_motion_ms >= START_MOTION_MS;
+        let dy = start_motion_offset(elapsed, !state.start_closing, offset);
+        let finished = elapsed >= START_MOTION_MS;
         if finished {
             state.start_motion_ms = START_MOTION_MS;
+            state.start_motion_started = None;
         }
         Some((
             state.start_rest_x,
@@ -1240,6 +1274,10 @@ unsafe extern "system" fn start_proc(
             } else {
                 start_scroll_tick(hwnd);
             }
+            LRESULT(0)
+        }
+        WM_START_MOTION_TICK => {
+            start_motion_tick(hwnd);
             LRESULT(0)
         }
         WM_START_ICONS => {

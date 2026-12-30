@@ -134,6 +134,9 @@ function Capture-Start([string]$Theme, [int]$Dpi, [string]$Scale, [string]$Path)
             if ($log -notmatch 'start_motion path=slide opening=true') {
                 throw "Start slide did not run for $Theme $Scale"
             }
+            if ($log -notmatch 'start_motion done opening=true') {
+                throw "Start slide did not finish for $Theme $Scale"
+            }
             if ($tops.Count -lt 2 -or $tops[0] -le $tops[$tops.Count - 1]) {
                 throw "Start slide did not move up for $Theme $Scale tops=$($tops -join ',')"
             }
