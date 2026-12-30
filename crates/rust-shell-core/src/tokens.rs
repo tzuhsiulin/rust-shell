@@ -43,6 +43,7 @@ pub const TASKBAR_CLOCK_WIDTH: i32 = 96;
 pub const TASKBAR_CLOCK_PAD: i32 = 12;
 pub const TASKBAR_ICON: i32 = 24;
 pub const START_GLYPH_STROKE: i32 = 2;
+pub const TASKBAR_GLYPH_STROKE: f32 = 1.5;
 pub const ACTIVE_PIP_WIDTH: i32 = 16;
 pub const RUNNING_PIP_WIDTH: i32 = 8;
 pub const ACTIVE_PIP_HEIGHT: i32 = 3;

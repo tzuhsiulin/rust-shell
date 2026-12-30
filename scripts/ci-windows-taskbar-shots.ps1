@@ -60,6 +60,12 @@ public static class TaskbarShotNative {
     public static extern bool SetCursorPos(int X, int Y);
     [DllImport("user32.dll")]
     public static extern uint GetDpiForWindow(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 }
 "@
 
@@ -101,6 +107,68 @@ function Set-AppsTheme([string]$Theme) {
     Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name 'AppsUseLightTheme' -Value $light -Type DWord
 }
 
+function Close-TaskView() {
+    [TaskbarShotNative]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero)
+    [TaskbarShotNative]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 120
+}
+
+function Get-NotepadHwnd([System.Diagnostics.Process]$Notepad) {
+    $deadline = (Get-Date).AddSeconds(5)
+    while ((Get-Date) -lt $deadline) {
+        $Notepad.Refresh()
+        if ($Notepad.MainWindowHandle -ne [IntPtr]::Zero) {
+            return $Notepad.MainWindowHandle
+        }
+        Start-Sleep -Milliseconds 50
+    }
+    return [IntPtr]::Zero
+}
+
+function Set-NotepadForeground([System.Diagnostics.Process]$Notepad) {
+    Close-TaskView
+    $hwnd = Get-NotepadHwnd $Notepad
+    if ($hwnd -eq [IntPtr]::Zero) { throw 'notepad has no window' }
+    $deadline = (Get-Date).AddSeconds(4)
+    while ((Get-Date) -lt $deadline) {
+        [void][TaskbarShotNative]::SetForegroundWindow($hwnd)
+        Start-Sleep -Milliseconds 80
+        if ([TaskbarShotNative]::GetForegroundWindow() -eq $hwnd) {
+            return
+        }
+    }
+    throw 'notepad did not become foreground'
+}
+
+function Assert-ActivePip([string]$Path, [string]$Theme) {
+    $bmp = New-Object System.Drawing.Bitmap $Path
+    try {
+        $accent = if ($Theme -eq 'dark') {
+            [System.Drawing.Color]::FromArgb(96, 165, 250)
+        } else {
+            [System.Drawing.Color]::FromArgb(0, 95, 184)
+        }
+        $hits = 0
+        for ($y = [Math]::Max(0, $bmp.Height - 12); $y -lt $bmp.Height; $y++) {
+            for ($x = 0; $x -lt $bmp.Width; $x++) {
+                $pixel = $bmp.GetPixel($x, $y)
+                if ([Math]::Abs([int]$pixel.R - [int]$accent.R) -le 12 -and
+                    [Math]::Abs([int]$pixel.G - [int]$accent.G) -le 12 -and
+                    [Math]::Abs([int]$pixel.B - [int]$accent.B) -le 18) {
+                    $hits++
+                }
+            }
+        }
+        Write-Host ("active_pip={0} hits={1}" -f $Path, $hits)
+        if ($hits -lt 12) {
+            throw "rest shot $Path has no active accent pip"
+        }
+    }
+    finally {
+        $bmp.Dispose()
+    }
+}
+
 function Wait-Window([string]$ClassName, [int]$Seconds) {
     $deadline = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $deadline) {
@@ -130,12 +198,18 @@ function Capture-TaskbarDesktop([string]$Theme, [int]$Dpi, [string]$Scale) {
         if ($taskbar -eq [IntPtr]::Zero) { throw "no taskbar for $Theme $Scale" }
         $desktop = Wait-Window 'RustShellDesktop' 5
         Start-Sleep -Seconds 2
+        Set-NotepadForeground $notepad
+        [void][TaskbarShotNative]::InvalidateRect($taskbar, [IntPtr]::Zero, $true)
+        [void][TaskbarShotNative]::UpdateWindow($taskbar)
+        Start-Sleep -Milliseconds 200
         [void][TaskbarShotNative]::SetCursorPos(8, 8)
         Start-Sleep -Milliseconds 160
         $stem = "$Prefix-$Theme-$Scale"
-        if (-not (Save-WindowPng $taskbar (Join-Path $ProofDir "$stem-taskbar.png"))) {
+        $restPath = Join-Path $ProofDir "$stem-taskbar.png"
+        if (-not (Save-WindowPng $taskbar $restPath)) {
             throw "taskbar capture failed for $Theme $Scale"
         }
+        Assert-ActivePip $restPath $Theme
         $desktopPath = Join-Path $ProofDir "$stem-desktop.png"
         if ($desktop -ne [IntPtr]::Zero) {
             if (-not (Save-WindowPng $desktop $desktopPath)) {
@@ -150,10 +224,10 @@ function Capture-TaskbarDesktop([string]$Theme, [int]$Dpi, [string]$Scale) {
         $client = New-Object 'TaskbarShotNative+RECT'
         [void][TaskbarShotNative]::GetClientRect($taskbar, [ref]$client)
         $hoverX = if ($Prefix -eq 'after') {
-            $dpi = [TaskbarShotNative]::GetDpiForWindow($taskbar)
-            if ($dpi -eq 0) { $dpi = 96 }
-            $button = [int][Math]::Round(40 * $dpi / 96.0)
-            $gap = [int][Math]::Round(8 * $dpi / 96.0)
+            $layoutDpi = $Dpi
+            if ($layoutDpi -eq 0) { $layoutDpi = 96 }
+            $button = [int][Math]::Round(40 * $layoutDpi / 96.0)
+            $gap = [int][Math]::Round(8 * $layoutDpi / 96.0)
             $width = $client.Right - $client.Left
             $windows = 0
             foreach ($procWindow in @(Get-Process | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle })) {
@@ -162,7 +236,9 @@ function Capture-TaskbarDesktop([string]$Theme, [int]$Dpi, [string]$Scale) {
             $group = $button + $gap + $button + $gap + $button
             for ($i = 0; $i -lt $windows; $i++) { $group += $gap + $button }
             $startLeft = [Math]::Max(12, [int](($width - $group) / 2))
-            $startLeft + $button + $gap + [int]($button / 2)
+            $searchX = $startLeft + $button + $gap + [int]($button / 2)
+            Write-Host ("hover_search dpi={0} windows={1} x={2}" -f $layoutDpi, $windows, $searchX)
+            $searchX
         } else {
             [Math]::Min(160, [Math]::Max(96, [int](($client.Right - $client.Left) / 5)))
         }
@@ -189,6 +265,7 @@ function Capture-TaskbarDesktop([string]$Theme, [int]$Dpi, [string]$Scale) {
         }
         [void][TaskbarShotNative]::SendMessage($taskbar, 0x0202, [IntPtr]::Zero, $lparam)
         Start-Sleep -Milliseconds 80
+        Close-TaskView
         $openedByClick = [TaskbarShotNative]::FindWindow('RustShellStart', [NullString]::Value)
         if ($openedByClick -ne [IntPtr]::Zero) {
             [void][TaskbarShotNative]::PostMessage($openedByClick, 0x0100, [IntPtr]0x1B, [IntPtr]::Zero)

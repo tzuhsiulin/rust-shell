@@ -32,7 +32,7 @@ pub use effects::{EffectSettings, EffectsLayer, MaterialSurface, NullEffects};
 pub use history::{
     format_start_history, history_exceeds_budget, parse_start_history, prune_start_history,
 };
-pub use layout::{scale_px, TaskbarLayout};
+pub use layout::{glyph_stroke_px, scale_px, TaskbarLayout};
 pub use liveness::{judge_liveness, Liveness, LivenessSample};
 pub use monitors::{place_all, place_bottom_taskbar, MonitorGeom, TaskbarPlacement};
 pub use paths::{guard_log_dir, install_dir, DISABLE_MARKER_NAME};
@@ -53,8 +53,8 @@ pub use tokens::contrast_ratio;
 pub use tokens::{
     Palette, JUMP_KEY_HEIGHT, RADIUS_CONTROL, RADIUS_OVERLAY, START_GLYPH_STROKE, START_HEIGHT,
     START_PINNED_COUNT, START_RECOMMENDED_COUNT, START_TILE_HEIGHT, START_TILE_ICON, START_WIDTH,
-    TASKBAR_ICON, TASKBAR_SHOW_DESKTOP, TASKBAR_START_MARK, TYPE_BODY, TYPE_CAPTION, TYPE_JUMP,
-    TYPE_SUBTITLE,
+    TASKBAR_GLYPH_STROKE, TASKBAR_ICON, TASKBAR_SHOW_DESKTOP, TASKBAR_START_MARK, TYPE_BODY,
+    TYPE_CAPTION, TYPE_JUMP, TYPE_SUBTITLE,
 };
 pub use tray_notify::{
     parse_tray_copydata, TrayNotify, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,

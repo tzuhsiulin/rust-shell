@@ -10,6 +10,11 @@ pub fn scale_px(px: i32, dpi: u32) -> i32 {
     ((px as i64 * dpi as i64 + 48) / 96) as i32
 }
 
+pub fn glyph_stroke_px(dpi: u32) -> f32 {
+    let dpi = if dpi == 0 { 96 } else { dpi };
+    crate::tokens::TASKBAR_GLYPH_STROKE * dpi as f32 / 96.0
+}
+
 /// Bottom taskbar geometry in 96-DPI units, scaled per monitor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TaskbarLayout {
@@ -60,5 +65,12 @@ mod tests {
     #[test]
     fn zero_dpi_falls_back_to_96() {
         assert_eq!(scale_px(10, 0), 10);
+        assert_eq!(glyph_stroke_px(0), 1.5);
+    }
+
+    #[test]
+    fn taskbar_glyph_stroke_is_fluent_regular() {
+        assert_eq!(glyph_stroke_px(96), 1.5);
+        assert_eq!(glyph_stroke_px(144), 2.25);
     }
 }

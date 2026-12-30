@@ -13,9 +13,6 @@ use windows::Win32::Graphics::Gdi::{
     DT_VCENTER, FF_DONTCARE, FW_NORMAL, HDC, HFONT, OUT_TT_PRECIS, TRANSPARENT,
 };
 
-pub const GLYPH_WIFI: u32 = 0xE701;
-pub const GLYPH_VOLUME: u32 = 0xE767;
-pub const GLYPH_BATTERY: u32 = 0xE83F;
 pub const GLYPH_POWER: u32 = 0xE7E8;
 
 const FLUENT_FACE: &str = "Segoe Fluent Icons";

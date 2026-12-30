@@ -76,7 +76,7 @@ def draw_overflow_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int,
     cx = (rect["left"] + rect["right"]) / 2
     cy = (rect["top"] + rect["bottom"]) / 2
     arm = 5 * scale
-    width = max(2, int(round(1.5 * scale)))
+    width = max(1, int(round(1.5 * scale)))
     if open:
         draw.line([(cx - arm, cy - arm / 2), (cx, cy + arm / 2), (cx + arm, cy - arm / 2)], fill=color, width=width)
     else:
@@ -84,7 +84,7 @@ def draw_overflow_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int,
 
 
 def draw_network_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, int, int], scale: float) -> None:
-    stroke = max(2, int(round(1.25 * scale)))
+    stroke = max(1, int(round(1.5 * scale)))
     cx = (rect["left"] + rect["right"]) / 2
     cy = rect["bottom"] - 3 * scale
     for radius in (3.2 * scale, 5.6 * scale, 8.0 * scale):
@@ -102,7 +102,7 @@ def draw_network_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, 
 def draw_volume_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, int, int], scale: float) -> None:
     cx = (rect["left"] + rect["right"]) / 2 - 1 * scale
     cy = (rect["top"] + rect["bottom"]) / 2
-    stroke = max(2, int(round(1.25 * scale)))
+    stroke = max(1, int(round(1.5 * scale)))
     draw.polygon(
         [
             (cx - 5 * scale, cy - 2 * scale),
@@ -124,7 +124,7 @@ def draw_volume_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, i
 
 
 def draw_battery_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, int, int], scale: float) -> None:
-    stroke = max(2, int(round(1.25 * scale)))
+    stroke = max(1, int(round(1.5 * scale)))
     body = [
         rect["left"] + 1 * scale,
         rect["top"] + 4 * scale,
@@ -184,7 +184,7 @@ def render_bar(scene: dict, titles: list[str], hover: str | None, image: Image.I
         cx = (search["left"] + search["right"]) / 2 - scale
         cy = (search["top"] + search["bottom"]) / 2 - scale
         radius_s = max(6, int(7 * scale))
-        stroke = max(1, int(1 * scale))
+        stroke = max(1, int(round(1.5 * scale)))
         draw.ellipse(
             [cx - radius_s, cy - radius_s, cx + radius_s, cy + radius_s],
             outline=colorref(scene["foreground"]),
@@ -204,7 +204,7 @@ def render_bar(scene: dict, titles: list[str], hover: str | None, image: Image.I
         w = 12 * scale
         h = 10 * scale
         shift = 3 * scale
-        stroke = max(2, int(2 * scale))
+        stroke = max(1, int(round(1.5 * scale)))
         color = colorref(scene["foreground"])
         draw.rounded_rectangle(
             [cx - w / 2 - shift, cy - h / 2 - shift, cx + w / 2 - shift, cy + h / 2 - shift],

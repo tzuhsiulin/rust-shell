@@ -7,6 +7,7 @@
 mod composition;
 pub(crate) mod fluent_glyphs;
 mod gdi;
+mod stroke;
 
 pub use composition::CompositionEffects;
 pub use gdi::{paint_desktop, paint_start, paint_taskbar, HitTarget, StartPaint, TaskbarPaint};

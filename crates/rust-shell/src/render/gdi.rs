@@ -9,11 +9,11 @@ use rust_shell_core::{
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
-    Arc, BeginPaint, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse,
-    EndPaint, FillRect, GetStockObject, LineTo, MoveToEx, Polygon, RoundRect, SelectObject,
-    SetBkMode, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DT_CENTER,
-    DT_END_ELLIPSIS, DT_LEFT, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_BOLD, FW_NORMAL,
-    FW_SEMIBOLD, HDC, NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
+    BeginPaint, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint,
+    FillRect, GetStockObject, LineTo, MoveToEx, RoundRect, SelectObject, SetBkMode, SetTextColor,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
+    DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_BOLD, FW_NORMAL, FW_SEMIBOLD, HDC, NULL_BRUSH,
+    OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
 };
 use windows::Win32::System::Ole::{IPicture, OleLoadPicturePath};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -172,7 +172,7 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
             search,
             paint.theme.foreground,
             paint.layout.dpi,
-            scale_px(1, paint.layout.dpi).max(1),
+            crate::render::stroke::stroke_px(paint.layout.dpi),
         );
         hits.push((search, HitTarget::Search));
 
@@ -433,7 +433,7 @@ pub fn paint_start(hwnd: HWND, paint: &StartPaint<'_>) -> Vec<(RECT, HitTarget)>
             to_win(scene.search_icon),
             paint.theme.subtle,
             paint.dpi,
-            scale_px(START_GLYPH_STROKE, paint.dpi).max(2),
+            scale_px(START_GLYPH_STROKE, paint.dpi).max(2) as f32,
         );
         hits.push((search, HitTarget::Search));
 
@@ -1032,102 +1032,87 @@ fn draw_forward_chevron(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
     }
 }
 
-fn draw_search_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32, stroke: i32) {
-    let stroke = stroke.max(1);
-    let cx = (rect.left + rect.right) / 2 - scale_px(1, dpi);
-    let cy = (rect.top + rect.bottom) / 2 - scale_px(1, dpi);
-    let radius = scale_px(6, dpi);
-    unsafe {
-        let brush = GetStockObject(NULL_BRUSH);
-        let pen = CreatePen(PS_SOLID, stroke, COLORREF(color));
-        let old_brush = SelectObject(hdc, brush);
-        let old_pen = SelectObject(hdc, pen.into());
-        let _ = Ellipse(
-            hdc,
-            cx - radius,
-            cy - radius,
-            cx + radius + 1,
-            cy + radius + 1,
-        );
-        let _ = MoveToEx(hdc, cx + radius - stroke, cy + radius - stroke, None);
-        let _ = LineTo(
-            hdc,
-            cx + radius + scale_px(4, dpi),
-            cy + radius + scale_px(4, dpi),
-        );
-        SelectObject(hdc, old_brush);
-        SelectObject(hdc, old_pen);
-        let _ = DeleteObject(pen.into());
-    }
+fn draw_search_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32, stroke: f32) {
+    let cx = ((rect.left + rect.right) / 2 - scale_px(1, dpi)) as f32;
+    let cy = ((rect.top + rect.bottom) / 2 - scale_px(1, dpi)) as f32;
+    let radius = scale_px(6, dpi) as f32;
+    crate::render::stroke::ellipse(hdc, cx, cy, radius, stroke, color);
+    crate::render::stroke::line(
+        hdc,
+        cx + radius - stroke,
+        cy + radius - stroke,
+        cx + radius + scale_px(4, dpi) as f32,
+        cy + radius + scale_px(4, dpi) as f32,
+        stroke,
+        color,
+    );
 }
 
 fn draw_task_view_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
-    let stroke = scale_px(START_GLYPH_STROKE, dpi).max(2);
+    let stroke = crate::render::stroke::stroke_px(dpi);
     let cx = (rect.left + rect.right) / 2;
     let cy = (rect.top + rect.bottom) / 2;
     let w = scale_px(12, dpi);
     let h = scale_px(10, dpi);
     let shift = scale_px(3, dpi);
-    unsafe {
-        let brush = GetStockObject(NULL_BRUSH);
-        let pen = CreatePen(PS_SOLID, stroke, COLORREF(color));
-        let old_brush = SelectObject(hdc, brush);
-        let old_pen = SelectObject(hdc, pen.into());
-        let _ = RoundRect(
-            hdc,
-            cx - w / 2 - shift,
-            cy - h / 2 - shift,
-            cx + w / 2 - shift,
-            cy + h / 2 - shift,
-            scale_px(2, dpi),
-            scale_px(2, dpi),
-        );
-        let _ = RoundRect(
-            hdc,
-            cx - w / 2 + shift,
-            cy - h / 2 + shift,
-            cx + w / 2 + shift,
-            cy + h / 2 + shift,
-            scale_px(2, dpi),
-            scale_px(2, dpi),
-        );
-        SelectObject(hdc, old_brush);
-        SelectObject(hdc, old_pen);
-        let _ = DeleteObject(pen.into());
-    }
+    let radius = scale_px(2, dpi) as f32;
+    crate::render::stroke::round_rect(
+        hdc,
+        RECT {
+            left: cx - w / 2 - shift,
+            top: cy - h / 2 - shift,
+            right: cx + w / 2 - shift,
+            bottom: cy + h / 2 - shift,
+        },
+        radius,
+        stroke,
+        color,
+    );
+    crate::render::stroke::round_rect(
+        hdc,
+        RECT {
+            left: cx - w / 2 + shift,
+            top: cy - h / 2 + shift,
+            right: cx + w / 2 + shift,
+            bottom: cy + h / 2 + shift,
+        },
+        radius,
+        stroke,
+        color,
+    );
 }
 
 fn draw_overflow_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32, open: bool) {
-    let stroke = scale_px(START_GLYPH_STROKE, dpi).max(2);
-    let cx = (rect.left + rect.right) / 2;
-    let cy = (rect.top + rect.bottom) / 2;
-    let arm = scale_px(6, dpi);
-    unsafe {
-        let pen = CreatePen(PS_SOLID, stroke, COLORREF(color));
-        let old = SelectObject(hdc, pen.into());
-        if open {
-            let _ = MoveToEx(hdc, cx - arm, cy - arm / 2, None);
-            let _ = LineTo(hdc, cx, cy + arm / 2);
-            let _ = LineTo(hdc, cx + arm, cy - arm / 2);
-        } else {
-            let _ = MoveToEx(hdc, cx - arm, cy + arm / 2, None);
-            let _ = LineTo(hdc, cx, cy - arm / 2);
-            let _ = LineTo(hdc, cx + arm, cy + arm / 2);
-        }
-        SelectObject(hdc, old);
-        let _ = DeleteObject(pen.into());
+    let stroke = crate::render::stroke::stroke_px(dpi);
+    let cx = ((rect.left + rect.right) / 2) as f32;
+    let cy = ((rect.top + rect.bottom) / 2) as f32;
+    let arm = scale_px(6, dpi) as f32;
+    if open {
+        crate::render::stroke::polyline(
+            hdc,
+            &[
+                (cx - arm, cy - arm / 2.0),
+                (cx, cy + arm / 2.0),
+                (cx + arm, cy - arm / 2.0),
+            ],
+            stroke,
+            color,
+        );
+    } else {
+        crate::render::stroke::polyline(
+            hdc,
+            &[
+                (cx - arm, cy + arm / 2.0),
+                (cx, cy - arm / 2.0),
+                (cx + arm, cy + arm / 2.0),
+            ],
+            stroke,
+            color,
+        );
     }
 }
 
 fn draw_system_tray_glyph(hdc: HDC, rect: RECT, glyph: TrayGlyph, color: u32, dpi: u32) {
-    let codepoint = match glyph {
-        TrayGlyph::Network => crate::render::fluent_glyphs::GLYPH_WIFI,
-        TrayGlyph::Volume => crate::render::fluent_glyphs::GLYPH_VOLUME,
-        TrayGlyph::Battery => crate::render::fluent_glyphs::GLYPH_BATTERY,
-    };
-    if crate::render::fluent_glyphs::draw_fluent_glyph(hdc, rect, codepoint, color, dpi) {
-        return;
-    }
     match glyph {
         TrayGlyph::Network => draw_network_glyph(hdc, rect, color, dpi),
         TrayGlyph::Volume => draw_volume_glyph(hdc, rect, color, dpi),
@@ -1136,146 +1121,80 @@ fn draw_system_tray_glyph(hdc: HDC, rect: RECT, glyph: TrayGlyph, color: u32, dp
 }
 
 fn draw_network_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
-    let stroke = scale_px(1, dpi).max(1);
-    let cx = (rect.left + rect.right) / 2;
-    let cy = rect.bottom - scale_px(3, dpi);
-    let radii = [scale_px(3, dpi), scale_px(5, dpi), scale_px(7, dpi)];
-    unsafe {
-        let brush = GetStockObject(NULL_BRUSH);
-        let pen = CreatePen(PS_SOLID, stroke, COLORREF(color));
-        let old_brush = SelectObject(hdc, brush);
-        let old_pen = SelectObject(hdc, pen.into());
-        for radius in radii {
-            let _ = Arc(
-                hdc,
-                cx - radius,
-                cy - radius,
-                cx + radius + 1,
-                cy + radius + 1,
-                cx - radius,
-                cy,
-                cx + radius,
-                cy,
-            );
-        }
-        SelectObject(hdc, old_brush);
-        SelectObject(hdc, old_pen);
-        let _ = DeleteObject(pen.into());
-        let dot = CreateSolidBrush(COLORREF(color));
-        let null_pen = GetStockObject(NULL_PEN);
-        let old_dot = SelectObject(hdc, dot.into());
-        let old_dot_pen = SelectObject(hdc, null_pen);
-        let _ = Ellipse(
+    let stroke = crate::render::stroke::stroke_px(dpi);
+    let cx = ((rect.left + rect.right) / 2) as f32;
+    let cy = (rect.bottom - scale_px(3, dpi)) as f32;
+    let radii = [
+        scale_px(3, dpi) as f32,
+        scale_px(5, dpi) as f32,
+        scale_px(7, dpi) as f32,
+    ];
+    for radius in radii {
+        crate::render::stroke::arc(
             hdc,
-            cx - stroke,
-            cy - stroke,
-            cx + stroke + 1,
-            cy + stroke + 1,
+            (cx, cy),
+            radius,
+            (std::f32::consts::PI, std::f32::consts::TAU),
+            stroke,
+            color,
         );
-        SelectObject(hdc, old_dot);
-        SelectObject(hdc, old_dot_pen);
-        let _ = DeleteObject(dot.into());
     }
+    crate::render::stroke::ellipse(hdc, cx, cy, stroke, stroke, color);
 }
 
 fn draw_volume_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
-    let stroke = scale_px(START_GLYPH_STROKE, dpi).max(2);
-    let cx = (rect.left + rect.right) / 2 - scale_px(1, dpi);
-    let cy = (rect.top + rect.bottom) / 2;
-    unsafe {
-        let brush = CreateSolidBrush(COLORREF(color));
-        let pen = CreatePen(PS_SOLID, stroke, COLORREF(color));
-        let old_brush = SelectObject(hdc, brush.into());
-        let old_pen = SelectObject(hdc, pen.into());
-        let speaker = [
-            windows::Win32::Foundation::POINT {
-                x: cx - scale_px(5, dpi),
-                y: cy - scale_px(2, dpi),
-            },
-            windows::Win32::Foundation::POINT {
-                x: cx - scale_px(2, dpi),
-                y: cy - scale_px(2, dpi),
-            },
-            windows::Win32::Foundation::POINT {
-                x: cx + scale_px(1, dpi),
-                y: cy - scale_px(5, dpi),
-            },
-            windows::Win32::Foundation::POINT {
-                x: cx + scale_px(1, dpi),
-                y: cy + scale_px(5, dpi),
-            },
-            windows::Win32::Foundation::POINT {
-                x: cx - scale_px(2, dpi),
-                y: cy + scale_px(2, dpi),
-            },
-            windows::Win32::Foundation::POINT {
-                x: cx - scale_px(5, dpi),
-                y: cy + scale_px(2, dpi),
-            },
-        ];
-        let _ = Polygon(hdc, &speaker);
-        let _ = Arc(
-            hdc,
-            cx + scale_px(1, dpi),
-            cy - scale_px(4, dpi),
-            cx + scale_px(7, dpi),
-            cy + scale_px(4, dpi),
-            cx + scale_px(6, dpi),
-            cy - scale_px(3, dpi),
-            cx + scale_px(6, dpi),
-            cy + scale_px(3, dpi),
-        );
-        SelectObject(hdc, old_brush);
-        SelectObject(hdc, old_pen);
-        let _ = DeleteObject(brush.into());
-        let _ = DeleteObject(pen.into());
-    }
+    let stroke = crate::render::stroke::stroke_px(dpi);
+    let cx = ((rect.left + rect.right) / 2 - scale_px(1, dpi)) as f32;
+    let cy = ((rect.top + rect.bottom) / 2) as f32;
+    let speaker = [
+        (cx - scale_px(5, dpi) as f32, cy - scale_px(2, dpi) as f32),
+        (cx - scale_px(2, dpi) as f32, cy - scale_px(2, dpi) as f32),
+        (cx + scale_px(1, dpi) as f32, cy - scale_px(5, dpi) as f32),
+        (cx + scale_px(1, dpi) as f32, cy + scale_px(5, dpi) as f32),
+        (cx - scale_px(2, dpi) as f32, cy + scale_px(2, dpi) as f32),
+        (cx - scale_px(5, dpi) as f32, cy + scale_px(2, dpi) as f32),
+        (cx - scale_px(5, dpi) as f32, cy - scale_px(2, dpi) as f32),
+    ];
+    crate::render::stroke::polyline(hdc, &speaker, stroke, color);
+    crate::render::stroke::arc(
+        hdc,
+        (cx + scale_px(2, dpi) as f32, cy),
+        scale_px(4, dpi) as f32,
+        (-0.7, 0.7),
+        stroke,
+        color,
+    );
 }
 
 fn draw_battery_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
-    let stroke = scale_px(START_GLYPH_STROKE, dpi).max(2);
+    let stroke = crate::render::stroke::stroke_px(dpi);
     let body = RECT {
         left: rect.left + scale_px(1, dpi),
         top: rect.top + scale_px(4, dpi),
         right: rect.right - scale_px(3, dpi),
         bottom: rect.bottom - scale_px(4, dpi),
     };
-    unsafe {
-        let brush = GetStockObject(NULL_BRUSH);
-        let pen = CreatePen(PS_SOLID, stroke, COLORREF(color));
-        let old_brush = SelectObject(hdc, brush);
-        let old_pen = SelectObject(hdc, pen.into());
-        let _ = RoundRect(
-            hdc,
-            body.left,
-            body.top,
-            body.right,
-            body.bottom,
-            scale_px(2, dpi),
-            scale_px(2, dpi),
-        );
-        let fill = RECT {
-            left: body.left + scale_px(2, dpi),
-            top: body.top + scale_px(2, dpi),
-            right: body.right - scale_px(2, dpi),
-            bottom: body.bottom - scale_px(2, dpi),
-        };
-        drop_fill(hdc, &fill, color);
-        let nub = RECT {
+    crate::render::stroke::round_rect(hdc, body, scale_px(2, dpi) as f32, stroke, color);
+    let fill = RECT {
+        left: body.left + scale_px(2, dpi),
+        top: body.top + scale_px(2, dpi),
+        right: body.left
+            + scale_px(2, dpi)
+            + ((body.right - body.left - scale_px(4, dpi)) * 7 / 10),
+        bottom: body.bottom - scale_px(2, dpi),
+    };
+    crate::render::stroke::fill_round_rect(hdc, fill, 1.0, color);
+    crate::render::stroke::fill_round_rect(
+        hdc,
+        RECT {
             left: body.right,
             top: body.top + scale_px(3, dpi),
             right: body.right + scale_px(2, dpi),
             bottom: body.bottom - scale_px(3, dpi),
-        };
-        drop_fill(hdc, &nub, color);
-        SelectObject(hdc, old_brush);
-        SelectObject(hdc, old_pen);
-        let _ = DeleteObject(pen.into());
-    }
-}
-
-fn drop_fill(hdc: HDC, rect: &RECT, color: u32) {
-    fill(hdc, rect, color);
+        },
+        1.0,
+        color,
+    );
 }
 
 fn draw_power_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
