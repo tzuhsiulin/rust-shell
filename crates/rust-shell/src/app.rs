@@ -17,12 +17,13 @@ use rust_shell_core::{
     start_popup_left, start_scene, taskbar_scene, AllAppsRow, EffectsLayer, StartFocus, StartView,
     TaskbarLayout, TraySpec, START_WIDTH,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateSolidBrush, InvalidateRect, SetBkColor, SetTextColor, UpdateWindow,
+    BeginPaint, CreateSolidBrush, EndPaint, InvalidateRect, SetBkColor, SetTextColor, UpdateWindow,
+    PAINTSTRUCT,
 };
 use windows::Win32::System::Shutdown::{
     ExitWindowsEx, EWX_LOGOFF, EWX_REBOOT, EWX_SHUTDOWN, SHUTDOWN_REASON,
@@ -33,8 +34,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetClientRect, GetMessageW, GetWindowTextLengthW, GetWindowTextW, LoadCursorW, RegisterClassW,
-    PostMessageW, SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
+    GetClientRect, GetMessageW, GetWindowTextLengthW, GetWindowTextW, LoadCursorW, PostMessageW,
+    RegisterClassW, SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
     CS_DROPSHADOW, EN_CHANGE, ES_AUTOHSCROLL, GWLP_WNDPROC, HMENU, IDC_ARROW, MSG,
     SET_WINDOW_POS_FLAGS, SWP_NOZORDER, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_COMMAND,
     WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONUP, WM_PAINT,
@@ -43,6 +44,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const START_CLASS: windows::core::PCWSTR = w!("RustShellStart");
 const WM_START_DEACTIVATE: u32 = WM_APP + 8;
+
+thread_local! {
+    static REFRESHING_TASKBAR: Cell<bool> = const { Cell::new(false) };
+}
 
 struct TaskbarPaintSnapshot {
     dpi: u32,
@@ -203,13 +208,29 @@ pub fn set_taskbar_mica(hwnd: HWND, mica: bool) {
 }
 
 pub fn taskbar_mica(hwnd: HWND) -> bool {
-    STATE.with(|state| state.borrow().taskbar_mica.contains(&(hwnd.0 as isize)))
+    STATE.with(|state| {
+        state
+            .try_borrow()
+            .map(|state| state.taskbar_mica.contains(&(hwnd.0 as isize)))
+            .unwrap_or(false)
+    })
+}
+
+fn validate_paint(hwnd: HWND) {
+    unsafe {
+        let mut ps = PAINTSTRUCT::default();
+        let _ = BeginPaint(hwnd, &mut ps);
+        let _ = EndPaint(hwnd, &ps);
+    }
 }
 
 pub fn paint_taskbar(hwnd: HWND) {
+    let dpi = dpi_for_window(hwnd);
+    let overflow_open = crate::tray::overflow_open();
     let snapshot = STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        let dpi = dpi_for_window(hwnd);
+        let Ok(mut state) = state.try_borrow_mut() else {
+            return None;
+        };
         if state.clock.is_empty() {
             state.clock = clock_text();
             state.date = date_text();
@@ -217,7 +238,7 @@ pub fn paint_taskbar(hwnd: HWND) {
         if state.icons.drain() {
             request_taskbar_icons(&mut state);
         }
-        TaskbarPaintSnapshot {
+        Some(TaskbarPaintSnapshot {
             dpi,
             windows: state.windows.clone(),
             clock: state.clock.clone(),
@@ -225,10 +246,14 @@ pub fn paint_taskbar(hwnd: HWND) {
             hover: state.hover.clone(),
             pressed: state.pressed.clone(),
             icons: state.icons.snapshot(false),
-            overflow_open: crate::tray::overflow_open(),
+            overflow_open,
             mica: state.taskbar_mica.contains(&(hwnd.0 as isize)),
-        }
+        })
     });
+    let Some(snapshot) = snapshot else {
+        validate_paint(hwnd);
+        return;
+    };
     let icon_for = |path: &std::path::Path| snapshot.icons.get(path).copied();
     let paint = TaskbarPaint {
         layout: TaskbarLayout::for_dpi(snapshot.dpi),
@@ -245,7 +270,9 @@ pub fn paint_taskbar(hwnd: HWND) {
     };
     let hits = gdi_paint_taskbar(hwnd, &paint);
     STATE.with(|state| {
-        let mut state = state.borrow_mut();
+        let Ok(mut state) = state.try_borrow_mut() else {
+            return;
+        };
         state
             .taskbar_hits
             .retain(|(bar, _, _)| *bar != hwnd.0 as isize);
@@ -257,18 +284,44 @@ pub fn paint_taskbar(hwnd: HWND) {
 }
 
 pub fn refresh_taskbar() {
-    STATE.with(|state| {
-        let mut state = state.borrow_mut();
+    if REFRESHING_TASKBAR.with(|flag| flag.replace(true)) {
+        return;
+    }
+    struct ClearRefresh;
+    impl Drop for ClearRefresh {
+        fn drop(&mut self) {
+            REFRESHING_TASKBAR.with(|flag| flag.set(false));
+        }
+    }
+    let _guard = ClearRefresh;
+
+    // EnumWindows and SHAppBarMessage dispatch window messages. Holding
+    // STATE across those calls re-enters Start/taskbar procs and panics.
+    let shell = STATE.with(|state| {
+        let Ok(state) = state.try_borrow() else {
+            return None;
+        };
         let mut shell = vec![state.desktop, state.start];
         shell.extend(state.taskbars.iter().copied());
-        state.windows = enumerate_task_windows(&shell);
-        request_taskbar_icons(&mut state);
-        for bar in state.taskbars.clone() {
-            let hwnd = HWND(bar as *mut _);
-            taskbar::position_appbar(hwnd);
-            invalidate(hwnd);
-        }
+        Some(shell)
     });
+    let Some(shell) = shell else {
+        return;
+    };
+    let windows = enumerate_task_windows(&shell);
+    let bars = STATE.with(|state| {
+        let Ok(mut state) = state.try_borrow_mut() else {
+            return Vec::new();
+        };
+        state.windows = windows;
+        request_taskbar_icons(&mut state);
+        state.taskbars.clone()
+    });
+    for bar in bars {
+        let hwnd = HWND(bar as *mut _);
+        taskbar::position_appbar(hwnd);
+        invalidate(hwnd);
+    }
 }
 
 pub fn refresh_clock() {
@@ -289,7 +342,9 @@ pub fn refresh_clock() {
 
 pub fn drain_taskbar_icons(hwnd: HWND) {
     STATE.with(|state| {
-        let mut state = state.borrow_mut();
+        let Ok(mut state) = state.try_borrow_mut() else {
+            return;
+        };
         if state.icons.drain() {
             request_taskbar_icons(&mut state);
             for bar in state.taskbars.clone() {
@@ -664,7 +719,12 @@ unsafe extern "system" fn edit_proc(
             _ => {}
         }
     }
-    let acrylic = STATE.with(|state| state.borrow().start_acrylic);
+    let acrylic = STATE.with(|state| {
+        state
+            .try_borrow()
+            .map(|state| state.start_acrylic)
+            .unwrap_or(false)
+    });
     if acrylic && msg == WM_ERASEBKGND {
         return LRESULT(1);
     }
@@ -781,14 +841,21 @@ fn refresh_start_visible(state: &mut AppState) {
 }
 
 fn read_search_query() {
+    let edit = STATE.with(|state| {
+        state
+            .try_borrow()
+            .map(|state| state.start_edit)
+            .unwrap_or(0)
+    });
+    if edit == 0 {
+        return;
+    }
+    let mut buf = [0u16; 256];
+    let len = unsafe { GetWindowTextW(HWND(edit as *mut _), &mut buf) }.max(0) as usize;
     let start = STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        if state.start_edit == 0 {
+        let Ok(mut state) = state.try_borrow_mut() else {
             return 0;
-        }
-        let mut buf = [0u16; 256];
-        let len =
-            unsafe { GetWindowTextW(HWND(state.start_edit as *mut _), &mut buf) }.max(0) as usize;
+        };
         state.start_query = String::from_utf16_lossy(&buf[..len]);
         refresh_start_visible(&mut state);
         request_start_icons(&mut state);
@@ -862,16 +929,24 @@ unsafe extern "system" fn start_proc(
 ) -> LRESULT {
     match msg {
         WM_ERASEBKGND => {
-            if STATE.with(|state| state.borrow().start_acrylic) {
+            let acrylic = STATE.with(|state| {
+                state
+                    .try_borrow()
+                    .map(|state| state.start_acrylic)
+                    .unwrap_or(false)
+            });
+            if acrylic {
                 LRESULT(1)
             } else {
                 unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
             }
         }
         WM_PAINT => {
+            let dpi = dpi_for_window(hwnd);
             let snapshot = STATE.with(|state| {
-                let mut state = state.borrow_mut();
-                let dpi = dpi_for_window(hwnd);
+                let Ok(mut state) = state.try_borrow_mut() else {
+                    return None;
+                };
                 if state.icons.drain() {
                     request_start_icons(&mut state);
                 }
@@ -885,7 +960,7 @@ unsafe extern "system" fn start_proc(
                 } else {
                     Vec::new()
                 };
-                StartPaintSnapshot {
+                Some(StartPaintSnapshot {
                     dpi,
                     items: state.start_items.clone(),
                     visible: state.start_visible.clone(),
@@ -904,8 +979,12 @@ unsafe extern "system" fn start_proc(
                     user_name: state.user_name.clone(),
                     icons: state.icons.snapshot(true),
                     acrylic: state.start_acrylic,
-                }
+                })
             });
+            let Some(snapshot) = snapshot else {
+                validate_paint(hwnd);
+                return LRESULT(0);
+            };
             let icon_for = |path: &std::path::Path| snapshot.icons.get(path).copied();
             let paint = StartPaint {
                 theme: Theme::flyout(),
@@ -929,8 +1008,17 @@ unsafe extern "system" fn start_proc(
                 acrylic: snapshot.acrylic,
             };
             let hits = paint_start(hwnd, &paint);
-            STATE.with(|state| state.borrow_mut().start_hits = hits);
-            let edit = STATE.with(|state| state.borrow().start_edit);
+            STATE.with(|state| {
+                if let Ok(mut state) = state.try_borrow_mut() {
+                    state.start_hits = hits;
+                }
+            });
+            let edit = STATE.with(|state| {
+                state
+                    .try_borrow()
+                    .map(|state| state.start_edit)
+                    .unwrap_or(0)
+            });
             if edit != 0 {
                 unsafe {
                     let edit = HWND(edit as *mut _);
@@ -955,14 +1043,21 @@ unsafe extern "system" fn start_proc(
                 SetTextColor(hdc, COLORREF(theme.foreground));
                 SetBkColor(hdc, COLORREF(theme.muted));
             }
-            STATE.with(|state| {
-                let mut state = state.borrow_mut();
+            let brush = STATE.with(|state| {
+                let Ok(mut state) = state.try_borrow_mut() else {
+                    return 0;
+                };
                 if state.search_brush == 0 {
                     let brush = unsafe { CreateSolidBrush(COLORREF(theme.muted)) };
                     state.search_brush = brush.0 as isize;
                 }
-                LRESULT(state.search_brush)
-            })
+                state.search_brush
+            });
+            if brush == 0 {
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            } else {
+                LRESULT(brush)
+            }
         }
         WM_KEYDOWN => {
             start_key(wparam.0 as u32);
@@ -1003,7 +1098,9 @@ unsafe extern "system" fn start_proc(
         }
         WM_START_ICONS => {
             STATE.with(|state| {
-                let mut state = state.borrow_mut();
+                let Ok(mut state) = state.try_borrow_mut() else {
+                    return;
+                };
                 if state.icons.drain() {
                     request_start_icons(&mut state);
                     invalidate(hwnd);
@@ -1024,7 +1121,8 @@ unsafe extern "system" fn start_proc(
             LRESULT(0)
         }
         WM_START_DEACTIVATE => {
-            let current = STATE.with(|state| state.borrow().start);
+            let current =
+                STATE.with(|state| state.try_borrow().map(|state| state.start).unwrap_or(0));
             if current == hwnd.0 as isize {
                 start_deactivate(HWND(lparam.0 as *mut _));
             }
@@ -1032,7 +1130,9 @@ unsafe extern "system" fn start_proc(
         }
         WM_DESTROY => {
             STATE.with(|state| {
-                let mut state = state.borrow_mut();
+                let Ok(mut state) = state.try_borrow_mut() else {
+                    return;
+                };
                 state.start = 0;
                 state.start_edit = 0;
                 state.start_acrylic = false;
