@@ -18,6 +18,7 @@ pub mod recent;
 pub mod scene;
 pub mod shell_events;
 pub mod start_menu;
+pub mod start_motion;
 pub mod tokens;
 pub mod tray_glyphs;
 pub mod tray_notify;
@@ -53,6 +54,9 @@ pub use shell_events::{shell_hook_needs_window_refresh, win_event_needs_window_r
 pub use start_menu::{
     filter_start_indices, is_shortcut_file, shortcut_display_name, sort_start_indices,
     split_start_browse, start_item_matches, wrap_tile_label, StartFocus, StartMenuRoot,
+};
+pub use start_motion::{
+    start_motion_offset, start_motion_progress, START_MOTION_MS, START_MOTION_OFFSET_PX,
 };
 pub use tokens::contrast_ratio;
 pub use tokens::{

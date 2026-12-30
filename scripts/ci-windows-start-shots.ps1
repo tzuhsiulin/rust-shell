@@ -113,6 +113,13 @@ function Capture-Start([string]$Theme, [int]$Dpi, [string]$Scale, [string]$Path)
             Start-Sleep -Milliseconds 50
         }
         if ($start -eq [IntPtr]::Zero) { throw "no Start window for $Theme" }
+        $motion = New-Object 'StartShotNative+RECT'
+        foreach ($sample in @(0, 40, 80, 160, 240)) {
+            Start-Sleep -Milliseconds $(if ($sample -eq 0) { 0 } else { 40 })
+            if ([StartShotNative]::GetWindowRect($start, [ref]$motion)) {
+                Write-Host ("start_motion_sample theme={0} scale={1} t_ms={2} top={3}" -f $Theme, $Scale, $sample, $motion.Top)
+            }
+        }
         Start-Sleep -Seconds 3
         if (-not (Save-WindowPng $start $Path)) { throw "capture failed for $Theme" }
         $desktopPath = $Path -replace '\.png$', '-desktop.png'

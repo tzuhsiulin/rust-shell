@@ -153,3 +153,7 @@
 ## explorer 對照與比較量測 PR 碰到的項目
 
 #3893、#4059、#4385、#4014、#2455、#4464、#1171、#3770、#3783、#294、#1424、#4604。這個 PR 只寫對照表、比較腳本與 backlog 索引，不改 shell 執行路徑。比較腳本在 CI 用 `--dev`，不更換 runner 的 shell。VM 腳本只接受 `RustShellTest`。
+
+## 開始功能表開關動效 PR 碰到的項目
+
+#1120、#2094。開始功能表用 150ms 上滑打開、下滑關閉，只移動 HWND，不重畫整面。`SPI_GETCLIENTAREAANIMATION` 關閉、`RUST_SHELL_REDUCED_MOTION`、或效果關閉時，改為瞬間出現與消失。不使用 `WS_EX_LAYERED`，也不用會卡住訊息迴圈的 `AnimateWindow`。開始功能表仍可取得焦點，IME 候選字視窗規則不變。

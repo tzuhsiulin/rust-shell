@@ -88,7 +88,7 @@ function Open-Start([IntPtr]$Taskbar) {
     $start = Wait-Window 'RustShellStart' 5
     if ($start -eq [IntPtr]::Zero) { throw "Start did not open for $Label" }
     Focus-Window $start
-    Start-Sleep -Milliseconds 150
+    Start-Sleep -Milliseconds 250
     return $start
 }
 
@@ -174,8 +174,7 @@ try {
 
     $start = Open-Start $taskbar
     Focus-Window($notepad.MainWindowHandle)
-    Start-Sleep -Milliseconds 400
-    $focusClosed = [StartDismissNative]::FindWindow('RustShellStart', [NullString]::Value) -eq [IntPtr]::Zero
+    $focusClosed = Wait-StartClosed 3
     $proc.Refresh()
     $aliveAfterFocusLoss = -not $proc.HasExited
     Write-Host ("label={0} path=focus_loss closed={1} alive={2} exit={3}" -f $Label, $focusClosed, $aliveAfterFocusLoss, $(if ($aliveAfterFocusLoss) { 'running' } else { $proc.ExitCode }))
@@ -192,8 +191,7 @@ try {
 
     $start = Open-Start $taskbar
     Focus-Window($notepad.MainWindowHandle)
-    Start-Sleep -Milliseconds 400
-    $focusClosedAgain = [StartDismissNative]::FindWindow('RustShellStart', [NullString]::Value) -eq [IntPtr]::Zero
+    $focusClosedAgain = Wait-StartClosed 3
     $proc.Refresh()
     $aliveAfterSecondFocusLoss = -not $proc.HasExited
     Write-Host ("label={0} path=focus_loss_repeat closed={1} alive={2}" -f $Label, $focusClosedAgain, $aliveAfterSecondFocusLoss)
@@ -207,8 +205,7 @@ try {
     $clickParam = [IntPtr](($clickY -shl 16) -bor $clickX)
     [void][StartDismissNative]::PostMessage($notepad.MainWindowHandle, 0x0201, [IntPtr]1, $clickParam)
     [void][StartDismissNative]::PostMessage($notepad.MainWindowHandle, 0x0202, [IntPtr]::Zero, $clickParam)
-    Start-Sleep -Milliseconds 400
-    $outsideClosed = [StartDismissNative]::FindWindow('RustShellStart', [NullString]::Value) -eq [IntPtr]::Zero
+    $outsideClosed = Wait-StartClosed 3
     $proc.Refresh()
     Write-Host ("label={0} path=click_outside closed={1} alive={2}" -f $Label, $outsideClosed, (-not $proc.HasExited))
     if ($proc.HasExited) { throw "shell exited during click-outside probe for $Label" }
