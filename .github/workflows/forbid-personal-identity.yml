@@ -1,0 +1,25 @@
+name: Forbid personal identity
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan commit messages and tracked files
+        shell: bash
+        env:
+          PERSONAL_IDENTITY_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            export PERSONAL_IDENTITY_BASE="${{ github.event.pull_request.base.sha }}"
+          else
+            export PERSONAL_IDENTITY_BASE="${{ github.event.before }}"
+          fi
+          python3 scripts/check_no_personal_identity.py

@@ -34,6 +34,7 @@ cargo test --workspace --locked
 - [設計方向](docs/design.md)
 - [WinRust 議題對照](docs/winrust-lessons.md)
 - [研究報告](docs/research/winrust-critique-and-ui.md)
+- [提交與合併訊息](docs/commit-hygiene.md)
 
 ## 已知風險
 
