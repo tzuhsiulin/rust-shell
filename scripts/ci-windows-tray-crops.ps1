@@ -72,6 +72,13 @@ function Test-Ink([System.Drawing.Color]$Pixel, [string]$Theme) {
     return ($Pixel.R -le 90 -and $Pixel.G -le 90 -and $Pixel.B -le 90)
 }
 
+function Test-Blank([System.Drawing.Color]$Pixel, [string]$Theme) {
+    if ($Theme -eq 'dark') {
+        return ($Pixel.R -le 56 -and $Pixel.G -le 56 -and $Pixel.B -le 56)
+    }
+    return ($Pixel.R -ge 220 -and $Pixel.G -ge 220 -and $Pixel.B -ge 220)
+}
+
 function Assert-WifiGaps([System.Drawing.Bitmap]$Bmp, [int]$Dpi, [string]$Theme, [string]$Path) {
     $width = $Bmp.Width
     $show = Scale-Px 8 $Dpi
@@ -123,6 +130,21 @@ function Assert-WifiGaps([System.Drawing.Bitmap]$Bmp, [int]$Dpi, [string]$Theme,
     if ($gapPx -gt 0 -and $gapPx -lt $minGap) {
         throw "wifi gap under ${minGap}px in $Path"
     }
+    $dotRow = $iconTop + $icon - 1
+    while ($dotRow -ge $iconTop -and -not (Test-Ink ($Bmp.GetPixel($cx, $dotRow)) $Theme)) {
+        $dotRow--
+    }
+    if ($dotRow -lt $iconTop) {
+        throw "wifi dot missing in $Path"
+    }
+    $dotWidth = 0
+    for ($x = $iconLeft; $x -lt ($iconLeft + $icon); $x++) {
+        if (Test-Ink ($Bmp.GetPixel($x, $dotRow)) $Theme) { $dotWidth++ }
+    }
+    Write-Host ("wifi_dot_width={0} path={1}" -f $dotWidth, $Path)
+    if ($dotWidth -lt 1 -or $dotWidth -gt [Math]::Max(5, [int]($icon / 3))) {
+        throw "wifi dot in $Path is missing or merged into a baseline"
+    }
 }
 
 function Assert-BatteryOutline([System.Drawing.Bitmap]$Bmp, [int]$Dpi, [string]$Theme, [string]$Path) {
@@ -145,24 +167,38 @@ function Assert-BatteryOutline([System.Drawing.Bitmap]$Bmp, [int]$Dpi, [string]$
     $cx = $iconLeft + [int]($icon / 2) - 1
     $bands = 0
     $gaps = 0
+    $blankGaps = 0
     $inBand = $false
     $sawGap = $false
+    $sawBlank = $false
     for ($row = $iconTop; $row -lt ($iconTop + $icon); $row++) {
-        $ink = Test-Ink ($Bmp.GetPixel($cx, $row)) $Theme
+        $pixel = $Bmp.GetPixel($cx, $row)
+        $ink = Test-Ink $pixel $Theme
         if ($ink) {
             if (-not $inBand) {
                 $bands++
                 $inBand = $true
             }
+            $sawBlank = $false
         } elseif ($inBand) {
             $inBand = $false
             $sawGap = $true
             $gaps++
+            if (Test-Blank $pixel $Theme) {
+                $sawBlank = $true
+                $blankGaps++
+            }
+        } elseif ($sawGap -and -not $sawBlank -and (Test-Blank $pixel $Theme)) {
+            $sawBlank = $true
+            $blankGaps++
         }
     }
-    Write-Host ("battery_bands={0} gaps={1} path={2}" -f $bands, $gaps, $Path)
+    Write-Host ("battery_bands={0} gaps={1} blank_gaps={2} path={3}" -f $bands, $gaps, $blankGaps, $Path)
     if ($bands -lt 2 -or -not $sawGap) {
         throw "battery glyph in $Path is a filled blob without an outline gap"
+    }
+    if ($blankGaps -lt 2) {
+        throw "battery glyph in $Path lacks a 1px blank gap between outline and fill"
     }
 }
 

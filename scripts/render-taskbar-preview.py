@@ -86,17 +86,20 @@ def draw_overflow_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int,
 def draw_network_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, int, int], scale: float) -> None:
     stroke = max(1, int(round(1.5 * scale)))
     cx = (rect["left"] + rect["right"]) / 2
-    cy = rect["bottom"] - 3 * scale
-    for radius in (3.2 * scale, 5.6 * scale, 8.0 * scale):
+    dot = max(2, int(round(1.15 * scale)))
+    dot_cy = rect["bottom"] - 0.55 * scale - dot
+    cy = dot_cy - dot - 1.0 * scale - stroke / 2
+    outer = min((rect["right"] - rect["left"]) / 2 - stroke / 2 - 0.25, cy - rect["top"] - stroke / 2 - 0.25)
+    spacing = stroke + max(1.0, 1.0 * scale)
+    for radius in (outer - 2.0 * spacing, outer - spacing, outer):
         draw.arc(
             [cx - radius, cy - radius, cx + radius, cy + radius],
-            start=210,
-            end=330,
+            start=180,
+            end=360,
             fill=color,
             width=stroke,
         )
-    dot = max(2, int(round(1.4 * scale)))
-    draw.ellipse([cx - dot, cy - dot, cx + dot, cy + dot], fill=color)
+    draw.ellipse([cx - dot, dot_cy - dot, cx + dot, dot_cy + dot], fill=color)
 
 
 def draw_volume_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, int, int], scale: float) -> None:
@@ -132,11 +135,12 @@ def draw_battery_glyph(draw: ImageDraw.ImageDraw, rect: dict, color: tuple[int, 
         rect["bottom"] - 4 * scale,
     ]
     draw.rounded_rectangle(body, radius=max(1, int(2 * scale)), outline=color, width=stroke)
-    inset = stroke + scale
+    inset = stroke / 2 + 1.75 * scale
     fill_right = body[0] + inset + (body[2] - body[0] - inset * 2) * 0.7
+    fill = (110, 110, 110) if color[0] < 80 else color
     draw.rectangle(
         [body[0] + inset, body[1] + inset, fill_right, body[3] - inset],
-        fill=color,
+        fill=fill,
     )
     draw.rectangle(
         [body[2], body[1] + 3 * scale, body[2] + 2 * scale, body[3] - 3 * scale],

@@ -1138,7 +1138,7 @@ fn draw_network_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
             color,
         );
     }
-    crate::render::stroke::fill_circle(hdc, glyph.cx, glyph.cy, glyph.dot, color);
+    crate::render::stroke::fill_circle(hdc, glyph.cx, glyph.dot_cy, glyph.dot, color);
 }
 
 fn draw_volume_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
@@ -1156,6 +1156,17 @@ fn draw_volume_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
     }
 }
 
+fn battery_fill_color(color: u32) -> u32 {
+    let red = color & 255;
+    let green = (color >> 8) & 255;
+    let blue = (color >> 16) & 255;
+    if red < 80 && green < 80 && blue < 80 {
+        0x006E6E6E
+    } else {
+        color
+    }
+}
+
 fn draw_battery_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
     let glyph = rust_shell_core::battery_glyph(
         rect.left as f32,
@@ -1168,7 +1179,12 @@ fn draw_battery_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
     crate::render::stroke::round_rect_f(hdc, glyph.body, glyph.radius, glyph.stroke, color);
     let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
     if glyph.fill.2 > glyph.fill.0 + 0.5 {
-        crate::render::stroke::fill_round_rect_f(hdc, glyph.fill, 0.45 * scale, color);
+        crate::render::stroke::fill_round_rect_f(
+            hdc,
+            glyph.fill,
+            0.45 * scale,
+            battery_fill_color(color),
+        );
     }
     crate::render::stroke::fill_round_rect_f(hdc, glyph.nub, 0.4 * scale, color);
 }

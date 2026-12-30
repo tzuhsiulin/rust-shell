@@ -12,6 +12,7 @@ pub struct WifiGlyph {
     pub radii: [f32; 3],
     pub sweep: (f32, f32),
     pub dot: f32,
+    pub dot_cy: f32,
     pub stroke: f32,
 }
 
@@ -40,16 +41,21 @@ pub fn wifi_gap_px(dpi: u32) -> f32 {
 
 pub fn wifi_glyph(left: f32, top: f32, right: f32, bottom: f32, dpi: u32) -> WifiGlyph {
     let stroke = glyph_stroke_px(dpi);
-    let spacing = stroke + wifi_gap_px(dpi);
+    let gap = wifi_gap_px(dpi);
+    let spacing = stroke + gap;
     let cx = (left + right) * 0.5;
-    let cy = bottom - scale_f(1.4, dpi);
-    let outer = ((right - left) * 0.5 - 0.35).min(cy - top - 0.35);
+    let dot = scale_f(1.15, dpi).max(1.05);
+    let pad = scale_f(0.55, dpi);
+    let dot_cy = bottom - pad - dot;
+    let cy = dot_cy - dot - gap - stroke * 0.5;
+    let outer = ((right - left) * 0.5 - stroke * 0.5 - 0.25).min(cy - top - stroke * 0.5 - 0.25);
     WifiGlyph {
         cx,
         cy,
         radii: [outer - 2.0 * spacing, outer - spacing, outer],
         sweep: WIFI_SWEEP,
-        dot: scale_f(0.85, dpi).max(0.8),
+        dot,
+        dot_cy,
         stroke,
     }
 }
@@ -119,7 +125,7 @@ pub fn battery_glyph(
         right - 2.8 * s,
         bottom - 3.4 * s,
     );
-    let inset = stroke * 0.5 + 1.05 * s;
+    let inset = stroke * 0.5 + 1.75 * s;
     let inner_l = body.0 + inset;
     let inner_t = body.1 + inset;
     let inner_r = body.2 - inset;
@@ -160,8 +166,13 @@ mod tests {
         assert_eq!(glyph.stroke, 1.5);
         assert!(arc_gap(glyph.radii[0], glyph.radii[1], glyph.stroke) >= 1.0);
         assert!(arc_gap(glyph.radii[1], glyph.radii[2], glyph.stroke) >= 1.0);
-        assert!(glyph.radii[0] > glyph.dot + glyph.stroke * 0.5);
+        assert!(glyph.radii[0] > glyph.stroke * 0.5);
         assert_eq!(glyph.sweep, WIFI_SWEEP);
+        assert!(glyph.dot_cy - glyph.dot >= glyph.cy + glyph.stroke * 0.5 + 1.0);
+        assert!(glyph.cy - glyph.radii[2] - glyph.stroke * 0.5 >= 0.0);
+        assert!(glyph.dot_cy + glyph.dot <= 16.0);
+        assert!(glyph.cx - glyph.radii[2] - glyph.stroke * 0.5 >= 0.0);
+        assert!(glyph.cx + glyph.radii[2] + glyph.stroke * 0.5 <= 16.0);
     }
 
     #[test]
@@ -170,6 +181,9 @@ mod tests {
         assert_eq!(glyph.stroke, 2.25);
         assert!(arc_gap(glyph.radii[0], glyph.radii[1], glyph.stroke) >= 1.5);
         assert!(arc_gap(glyph.radii[1], glyph.radii[2], glyph.stroke) >= 1.5);
+        assert!(glyph.dot_cy - glyph.dot >= glyph.cy + glyph.stroke * 0.5 + 1.5);
+        assert!(glyph.cy - glyph.radii[2] - glyph.stroke * 0.5 >= 0.0);
+        assert!(glyph.dot_cy + glyph.dot <= 24.0);
     }
 
     #[test]
@@ -197,8 +211,9 @@ mod tests {
         assert!(full.nub.0 >= full.body.2);
         assert!(full.nub.2 > full.nub.0);
         assert!(full.body.3 - full.body.1 >= 8.0);
-        assert!(full.fill.1 >= full.body.1 + full.stroke);
-        assert!(full.fill.3 <= full.body.3 - full.stroke);
-        assert!(full.fill.2 <= full.body.2 - full.stroke);
+        assert!(full.fill.1 >= full.body.1 + full.stroke * 0.5 + 1.0);
+        assert!(full.fill.3 <= full.body.3 - full.stroke * 0.5 - 1.0);
+        assert!(full.fill.0 >= full.body.0 + full.stroke * 0.5 + 1.0);
+        assert!(full.fill.2 <= full.body.2 - full.stroke * 0.5 - 1.0);
     }
 }
