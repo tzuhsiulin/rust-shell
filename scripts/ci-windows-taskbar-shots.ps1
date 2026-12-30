@@ -320,7 +320,16 @@ function Capture-TaskbarDesktop([string]$Theme, [int]$Dpi, [string]$Scale) {
         $openedByClick = [TaskbarShotNative]::FindWindow('RustShellStart', [NullString]::Value)
         if ($openedByClick -ne [IntPtr]::Zero) {
             [void][TaskbarShotNative]::PostMessage($openedByClick, 0x0100, [IntPtr]0x1B, [IntPtr]::Zero)
-            Start-Sleep -Milliseconds 160
+            $clickCloseDeadline = (Get-Date).AddSeconds(3)
+            while ((Get-Date) -lt $clickCloseDeadline) {
+                if ([TaskbarShotNative]::FindWindow('RustShellStart', [NullString]::Value) -eq [IntPtr]::Zero) {
+                    break
+                }
+                Start-Sleep -Milliseconds 25
+            }
+            if ([TaskbarShotNative]::FindWindow('RustShellStart', [NullString]::Value) -ne [IntPtr]::Zero) {
+                throw "Start opened by search click did not close for $Theme $Scale"
+            }
         }
 
         [void][TaskbarShotNative]::PostMessage($taskbar, 0x0100, [IntPtr]0x0D, [IntPtr]::Zero)
