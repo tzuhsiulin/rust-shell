@@ -15,6 +15,17 @@ pub fn apply_start_acrylic_alpha(pixels: &mut [u8], background: u32, footer: u32
     }
 }
 
+pub fn apply_taskbar_mica_alpha(pixels: &mut [u8], background: u32) {
+    for pixel in pixels.chunks_exact_mut(4) {
+        let color = pixel_color(pixel);
+        let alpha = if color == background { 196 } else { 255 };
+        pixel[0] = ((u16::from(pixel[0]) * u16::from(alpha)) / 255) as u8;
+        pixel[1] = ((u16::from(pixel[1]) * u16::from(alpha)) / 255) as u8;
+        pixel[2] = ((u16::from(pixel[2]) * u16::from(alpha)) / 255) as u8;
+        pixel[3] = alpha;
+    }
+}
+
 pub fn make_search_tile_opaque(pixels: &mut [u8]) {
     for pixel in pixels.chunks_exact_mut(4) {
         pixel[3] = 255;
@@ -101,5 +112,25 @@ mod tests {
         assert_eq!(translucent, 4);
         assert_eq!(opaque, 0);
         assert!(pixels.chunks_exact(4).all(|pixel| pixel[3] < 255));
+    }
+
+    #[test]
+    fn taskbar_glyph_pixels_are_opaque_in_light_and_dark() {
+        for dark in [false, true] {
+            let palette = Palette::current(dark);
+            let mut bar = vec![0u8; 16];
+            for pixel in bar.chunks_exact_mut(4) {
+                write_gdi_pixel(pixel, palette.background);
+            }
+            write_gdi_pixel(&mut bar[0..4], palette.foreground);
+            write_gdi_pixel(&mut bar[4..8], palette.foreground);
+
+            apply_taskbar_mica_alpha(&mut bar, palette.background);
+
+            let glyph_alphas = placeholder_alphas(&bar, palette.foreground);
+            assert_eq!(glyph_alphas, vec![255, 255]);
+            assert!(glyph_alphas.iter().all(|alpha| *alpha != 0));
+            assert_eq!(bar[11], 196);
+        }
     }
 }

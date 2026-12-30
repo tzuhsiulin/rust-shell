@@ -43,6 +43,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const START_CLASS: windows::core::PCWSTR = w!("RustShellStart");
 
+struct TaskbarPaintSnapshot {
+    dpi: u32,
+    windows: Vec<TaskWindow>,
+    clock: String,
+    date: String,
+    hover: Option<HitTarget>,
+    pressed: Option<HitTarget>,
+    icons: std::collections::HashMap<std::path::PathBuf, isize>,
+    overflow_open: bool,
+    mica: bool,
+}
+
 struct StartPaintSnapshot {
     dpi: u32,
     items: Vec<StartItem>,
@@ -103,6 +115,7 @@ struct AppState {
     date: String,
     search_brush: isize,
     start_acrylic: bool,
+    taskbar_mica: Vec<isize>,
     effects: Option<ShellEffects>,
 }
 
@@ -177,8 +190,23 @@ pub fn paint_desktop(hwnd: HWND) {
     gdi_paint_desktop(hwnd, Theme::current());
 }
 
-pub fn paint_taskbar(hwnd: HWND) {
+pub fn set_taskbar_mica(hwnd: HWND, mica: bool) {
     STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let bits = hwnd.0 as isize;
+        state.taskbar_mica.retain(|bar| *bar != bits);
+        if mica {
+            state.taskbar_mica.push(bits);
+        }
+    });
+}
+
+pub fn taskbar_mica(hwnd: HWND) -> bool {
+    STATE.with(|state| state.borrow().taskbar_mica.contains(&(hwnd.0 as isize)))
+}
+
+pub fn paint_taskbar(hwnd: HWND) {
+    let snapshot = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let dpi = dpi_for_window(hwnd);
         if state.clock.is_empty() {
@@ -188,21 +216,35 @@ pub fn paint_taskbar(hwnd: HWND) {
         if state.icons.drain() {
             request_taskbar_icons(&mut state);
         }
-        let hits = {
-            let paint = TaskbarPaint {
-                layout: TaskbarLayout::for_dpi(dpi),
-                theme: Theme::current(),
-                windows: &state.windows,
-                clock: &state.clock,
-                date: &state.date,
-                hover: state.hover.clone(),
-                pressed: state.pressed.clone(),
-                icon_for: &|path| state.icons.get_sized(path, false),
-                tray: taskbar_tray_spec(),
-                overflow_open: crate::tray::overflow_open(),
-            };
-            gdi_paint_taskbar(hwnd, &paint)
-        };
+        TaskbarPaintSnapshot {
+            dpi,
+            windows: state.windows.clone(),
+            clock: state.clock.clone(),
+            date: state.date.clone(),
+            hover: state.hover.clone(),
+            pressed: state.pressed.clone(),
+            icons: state.icons.snapshot(false),
+            overflow_open: crate::tray::overflow_open(),
+            mica: state.taskbar_mica.contains(&(hwnd.0 as isize)),
+        }
+    });
+    let icon_for = |path: &std::path::Path| snapshot.icons.get(path).copied();
+    let paint = TaskbarPaint {
+        layout: TaskbarLayout::for_dpi(snapshot.dpi),
+        theme: Theme::current(),
+        windows: &snapshot.windows,
+        clock: &snapshot.clock,
+        date: &snapshot.date,
+        hover: snapshot.hover.clone(),
+        pressed: snapshot.pressed.clone(),
+        icon_for: &icon_for,
+        tray: taskbar_tray_spec(),
+        overflow_open: snapshot.overflow_open,
+        mica: snapshot.mica,
+    };
+    let hits = gdi_paint_taskbar(hwnd, &paint);
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
         state
             .taskbar_hits
             .retain(|(bar, _, _)| *bar != hwnd.0 as isize);

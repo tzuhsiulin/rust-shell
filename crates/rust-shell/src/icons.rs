@@ -71,9 +71,12 @@ impl IconCache {
 
     pub fn snapshot(&self, large: bool) -> HashMap<PathBuf, isize> {
         self.icons
-            .iter()
-            .filter(|((_, is_large), handle)| *is_large == large && **handle != 0)
-            .map(|((path, _), handle)| (path.clone(), *handle))
+            .keys()
+            .filter(|(_, is_large)| *is_large == large)
+            .filter_map(|(path, _)| {
+                self.get_sized(path, large)
+                    .map(|handle| (path.clone(), handle))
+            })
             .collect()
     }
 

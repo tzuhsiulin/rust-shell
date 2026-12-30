@@ -2,9 +2,10 @@ use rust_shell_core::{EffectSettings, MaterialSurface, Palette};
 use windows::core::w;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{
-    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
-    DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
-    DWMWCP_ROUND, DWM_SYSTEMBACKDROP_TYPE, DWM_WINDOW_CORNER_PREFERENCE,
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_MAINWINDOW, DWMSBT_NONE,
+    DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWM_SYSTEMBACKDROP_TYPE,
+    DWM_WINDOW_CORNER_PREFERENCE,
 };
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
@@ -92,31 +93,44 @@ pub fn apply_fluent_chrome(hwnd: HWND, dark: bool) {
 }
 
 pub fn apply_start_backdrop(hwnd: HWND, dark: bool) -> bool {
+    apply_system_backdrop(hwnd, dark, DWMSBT_TRANSIENTWINDOW, "start_backdrop", "acrylic")
+}
+
+pub fn apply_taskbar_backdrop(hwnd: HWND, dark: bool) -> bool {
+    apply_system_backdrop(hwnd, dark, DWMSBT_MAINWINDOW, "taskbar_backdrop", "mica")
+}
+
+fn apply_system_backdrop(
+    hwnd: HWND,
+    dark: bool,
+    backdrop: DWM_SYSTEMBACKDROP_TYPE,
+    label: &str,
+    path: &str,
+) -> bool {
     apply_fluent_chrome(hwnd, dark);
     let (transparency_ok, transparency) = transparency_reading();
     let contrast = high_contrast();
-    let allowed = start_backdrop_allowed();
+    let allowed = backdrop_allowed();
     eprintln!(
-        "start_backdrop enable_transparency_read_ok={transparency_ok} enable_transparency={transparency} high_contrast={contrast} allowed={allowed}"
+        "{label} enable_transparency_read_ok={transparency_ok} enable_transparency={transparency} high_contrast={contrast} allowed={allowed}"
     );
     if !allowed {
-        clear_start_backdrop(hwnd);
-        eprintln!("start_backdrop path=fallback reason=policy");
+        clear_backdrop(hwnd);
+        eprintln!("{label} path=fallback reason=policy");
         return false;
     }
     unsafe {
-        let backdrop = DWMSBT_TRANSIENTWINDOW;
         match DwmSetWindowAttribute(
             hwnd,
             DWMWA_SYSTEMBACKDROP_TYPE,
             &backdrop as *const DWM_SYSTEMBACKDROP_TYPE as *const _,
             std::mem::size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
         ) {
-            Ok(()) => eprintln!("start_backdrop dwm_set_window_attribute=ok"),
+            Ok(()) => eprintln!("{label} dwm_set_window_attribute=ok"),
             Err(error) => {
-                eprintln!("start_backdrop dwm_set_window_attribute=err {error}");
-                clear_start_backdrop(hwnd);
-                eprintln!("start_backdrop path=fallback reason=dwm_set_window_attribute");
+                eprintln!("{label} dwm_set_window_attribute=err {error}");
+                clear_backdrop(hwnd);
+                eprintln!("{label} path=fallback reason=dwm_set_window_attribute");
                 return false;
             }
         }
@@ -127,34 +141,40 @@ pub fn apply_start_backdrop(hwnd: HWND, dark: bool) -> bool {
             cyBottomHeight: -1,
         };
         match DwmExtendFrameIntoClientArea(hwnd, &margins) {
-            Ok(()) => eprintln!("start_backdrop dwm_extend_frame=ok"),
+            Ok(()) => eprintln!("{label} dwm_extend_frame=ok"),
             Err(error) => {
-                eprintln!("start_backdrop dwm_extend_frame=err {error}");
-                clear_start_backdrop(hwnd);
-                eprintln!("start_backdrop path=fallback reason=dwm_extend_frame");
+                eprintln!("{label} dwm_extend_frame=err {error}");
+                clear_backdrop(hwnd);
+                eprintln!("{label} path=fallback reason=dwm_extend_frame");
                 return false;
             }
         }
     }
-    eprintln!("start_backdrop path=acrylic");
+    eprintln!("{label} path={path}");
     true
 }
 
 pub fn log_start_window_chrome(hwnd: HWND, before_show: bool) {
-    let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
-    let layered = ex_style & WS_EX_LAYERED.0 != 0;
-    eprintln!(
-        "start_backdrop before_show={before_show} ex_style={ex_style:#x} ws_ex_layered={layered}"
-    );
+    log_window_chrome(hwnd, "start_backdrop", before_show);
 }
 
-fn start_backdrop_allowed() -> bool {
+pub fn log_taskbar_window_chrome(hwnd: HWND, before_show: bool) {
+    log_window_chrome(hwnd, "taskbar_backdrop", before_show);
+}
+
+fn log_window_chrome(hwnd: HWND, label: &str, before_show: bool) {
+    let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    let layered = ex_style & WS_EX_LAYERED.0 != 0;
+    eprintln!("{label} before_show={before_show} ex_style={ex_style:#x} ws_ex_layered={layered}");
+}
+
+fn backdrop_allowed() -> bool {
     effect_settings().allow_backdrop(MaterialSurface::Functional)
         && transparency_enabled()
         && !high_contrast()
 }
 
-fn clear_start_backdrop(hwnd: HWND) {
+fn clear_backdrop(hwnd: HWND) {
     unsafe {
         let backdrop = DWMSBT_NONE;
         let _ = DwmSetWindowAttribute(

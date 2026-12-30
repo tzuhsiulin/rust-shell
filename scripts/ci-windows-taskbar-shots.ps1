@@ -216,6 +216,19 @@ function Wait-Window([string]$ClassName, [int]$Seconds) {
     return [IntPtr]::Zero
 }
 
+function Wait-TaskbarPlaced([IntPtr]$Hwnd, [int]$Seconds) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        $rect = New-Object 'TaskbarShotNative+RECT'
+        if ([TaskbarShotNative]::GetWindowRect($Hwnd, [ref]$rect)) {
+            $width = $rect.Right - $rect.Left
+            if ($width -ge 200) { return $true }
+        }
+        Start-Sleep -Milliseconds 50
+    }
+    return $false
+}
+
 function Capture-TaskbarDesktop([string]$Theme, [int]$Dpi, [string]$Scale) {
     if (-not (Test-Path -LiteralPath $Exe)) {
         throw "missing exe $Exe"
@@ -233,6 +246,7 @@ function Capture-TaskbarDesktop([string]$Theme, [int]$Dpi, [string]$Scale) {
     try {
         $taskbar = Wait-Window 'RustShellTaskbar' 8
         if ($taskbar -eq [IntPtr]::Zero) { throw "no taskbar for $Theme $Scale" }
+        if (-not (Wait-TaskbarPlaced $taskbar 8)) { throw "taskbar stayed at create size for $Theme $Scale" }
         $desktop = Wait-Window 'RustShellDesktop' 5
         Start-Sleep -Seconds 2
         Set-NotepadForeground $notepad

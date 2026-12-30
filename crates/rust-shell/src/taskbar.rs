@@ -1,6 +1,6 @@
 use crate::dpi::dpi_for_monitor;
 use crate::ime::taskbar_ex_style;
-use crate::theme::{apply_fluent_chrome, Theme};
+use crate::theme::{apply_taskbar_backdrop, log_taskbar_window_chrome, Theme};
 use rust_shell_core::{
     place_bottom_taskbar, shell_hook_needs_window_refresh, win_event_needs_window_refresh,
     MonitorGeom,
@@ -21,8 +21,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, KillTimer, LoadCursorW,
     RegisterClassW, RegisterShellHookWindow, RegisterWindowMessageW, SetTimer, ShowWindow, HMENU,
     IDC_ARROW, SW_SHOWNOACTIVATE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_PAINT, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_POPUP,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_PAINT, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_POPUP,
 };
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -85,8 +85,10 @@ fn create_on_monitor(
             Some(instance),
             None,
         )?;
-        apply_fluent_chrome(hwnd, theme.dark);
         register_appbar(hwnd, monitor);
+        let mica = apply_taskbar_backdrop(hwnd, theme.dark);
+        log_taskbar_window_chrome(hwnd, true);
+        crate::app::set_taskbar_mica(hwnd, mica);
         if primary_bar && !RegisterShellHookWindow(hwnd).as_bool() {
             return Err(crate::win::last_error());
         }
@@ -255,6 +257,13 @@ unsafe extern "system" fn wnd_proc(
         return LRESULT(0);
     }
     match msg {
+        WM_ERASEBKGND => {
+            if crate::app::taskbar_mica(hwnd) {
+                LRESULT(1)
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+        }
         WM_PAINT => {
             crate::app::paint_taskbar(hwnd);
             LRESULT(0)
@@ -277,6 +286,9 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
+            let theme = Theme::current();
+            let mica = apply_taskbar_backdrop(hwnd, theme.dark);
+            crate::app::set_taskbar_mica(hwnd, mica);
             crate::app::refresh_taskbar();
             LRESULT(0)
         }

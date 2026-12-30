@@ -2,10 +2,10 @@ use crate::start_menu::StartItem;
 use crate::theme::{rgb, Theme};
 use crate::window_list::TaskWindow;
 use rust_shell_core::{
-    apply_start_acrylic_alpha, client_alpha_counts, make_search_tile_opaque, running_pip, scale_px,
-    split_start_browse, start_scene, taskbar_scene, wrap_tile_label, Rect, StartFocus, StartView,
-    TaskbarLayout, START_GLYPH_STROKE, START_TILE_ICON, TASKBAR_ICON, TASKBAR_START_MARK, TYPE_BODY,
-    TYPE_CAPTION, TYPE_JUMP,
+    apply_start_acrylic_alpha, apply_taskbar_mica_alpha, client_alpha_counts, make_search_tile_opaque,
+    running_pip, scale_px, split_start_browse, start_scene, taskbar_scene, wrap_tile_label, Rect,
+    StartFocus, StartView, TaskbarLayout, START_GLYPH_STROKE, START_TILE_ICON, TASKBAR_ICON,
+    TASKBAR_START_MARK, TYPE_BODY, TYPE_CAPTION, TYPE_JUMP,
 };
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
@@ -91,6 +91,7 @@ pub struct TaskbarPaint<'a> {
     pub icon_for: &'a dyn Fn(&std::path::Path) -> Option<isize>,
     pub tray: rust_shell_core::TraySpec,
     pub overflow_open: bool,
+    pub mica: bool,
 }
 
 pub fn paint_desktop(hwnd: HWND, theme: Theme) {
@@ -109,9 +110,20 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
     let mut hits = Vec::new();
     unsafe {
         let mut ps = PAINTSTRUCT::default();
-        let hdc = BeginPaint(hwnd, &mut ps);
+        let window_hdc = BeginPaint(hwnd, &mut ps);
         let mut rect = RECT::default();
         let _ = GetClientRect(hwnd, &mut rect);
+        let width = (rect.right - rect.left).max(1);
+        let height = (rect.bottom - rect.top).max(1);
+        let buffer = if paint.mica {
+            StartBuffer::create(window_hdc, width, height)
+        } else {
+            None
+        };
+        let hdc = buffer
+            .as_ref()
+            .map(|buffer| buffer.memory)
+            .unwrap_or(window_hdc);
         fill(hdc, &rect, paint.theme.background);
         let hairline = RECT {
             left: rect.left,
@@ -358,6 +370,9 @@ pub fn paint_taskbar(hwnd: HWND, paint: &TaskbarPaint<'_>) -> Vec<(RECT, HitTarg
         SelectObject(hdc, old);
         let _ = DeleteObject(font.into());
         let _ = DeleteObject(caption.into());
+        if let Some(buffer) = buffer {
+            buffer.blit_mica(window_hdc, paint.theme);
+        }
         let _ = EndPaint(hwnd, &ps);
     }
     hits
@@ -1363,6 +1378,22 @@ impl StartBuffer {
 
     fn blit_acrylic(&self, hdc: HDC, theme: Theme) {
         self.apply_alpha(theme);
+        self.blend_to(hdc);
+    }
+
+    fn blit_mica(&self, hdc: HDC, theme: Theme) {
+        let count = (self.width * self.height) as usize;
+        let pixels = unsafe { std::slice::from_raw_parts_mut(self.bits, count * 4) };
+        apply_taskbar_mica_alpha(pixels, theme.background);
+        let (zero, translucent, opaque) = client_alpha_counts(pixels);
+        eprintln!(
+            "taskbar_backdrop client_alpha zero={zero} translucent={translucent} opaque={opaque} width={} height={}",
+            self.width, self.height
+        );
+        self.blend_to(hdc);
+    }
+
+    fn blend_to(&self, hdc: HDC) {
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,

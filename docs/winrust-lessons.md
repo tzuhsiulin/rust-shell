@@ -145,3 +145,7 @@
 ## 開始功能表 Acrylic 重現視窗 PR 碰到的項目
 
 #1120、#2094。先用同一個 DWM Acrylic 設定開一個不清其他內容的空白視窗，客戶區保持透明。重現視窗要走 rust-shell 自己的 Win32 路徑，不要用封送錯誤的腳本視窗。色塊桌布不要在開始功能表後面鋪白底。若空白視窗看得到桌布，問題在我們的繪製；若空白視窗仍不透明，就是這台 CI runner 畫不出效果。
+
+## 工作列 Mica PR 碰到的項目
+
+#1120、#2094、#4025、#4605、#3945。工作列用 DWM `DWMSBT_MAINWINDOW` 畫 Mica，並以半透明 Fluent 色罩維持對比。高對比、關閉透明效果、或 DWM 呼叫失敗時，退回不透明 Fluent 工作列。不使用 `WS_EX_LAYERED`。工作列只在 `WM_PAINT` 重畫。效果可關。每個工作列用自己的 DPI。CI 記錄 `taskbar_backdrop` 的 `EnableTransparency`、`DwmSetWindowAttribute` 與 `path=mica` 或 `path=fallback`，並在同一張高對比色塊桌布上截工作列。若日誌是 fallback，或色塊沒有透進工作列，PR 要寫明效果未在 CI 上成立。
