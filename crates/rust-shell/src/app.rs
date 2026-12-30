@@ -13,9 +13,10 @@ use crate::theme::{apply_start_backdrop, effect_settings, log_start_window_chrom
 use crate::window_list::{activate_window, enumerate_task_windows, TaskWindow};
 use rust_shell_core::{
     all_apps_rows, filter_start_indices, jump_key_enabled, jump_keys, next_enabled_jump_key,
-    scale_px, sort_all_apps_indices, sort_start_indices, split_start_browse, start_popup_height,
-    start_popup_left, start_scene, taskbar_scene, AllAppsRow, EffectsLayer, StartFocus, StartView,
-    TaskbarLayout, TraySpec, START_WIDTH,
+    scale_px, sort_all_apps_indices, sort_start_indices, split_start_browse, start_motion_offset,
+    start_popup_height, start_popup_left, start_scene, taskbar_scene, AllAppsRow, EffectsLayer,
+    StartFocus, StartView, TaskbarLayout, TraySpec, START_MOTION_MS, START_MOTION_OFFSET_PX,
+    START_WIDTH,
 };
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -36,9 +37,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetMessageW, GetWindowTextLengthW, GetWindowTextW, LoadCursorW, RegisterClassW,
     SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, CS_DROPSHADOW,
     EN_CHANGE, ES_AUTOHSCROLL, GWLP_WNDPROC, HMENU, IDC_ARROW, MSG, SET_WINDOW_POS_FLAGS,
-    SWP_NOZORDER, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_COMMAND, WM_CTLCOLOREDIT, WM_DESTROY,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONUP, WM_PAINT, WM_SETFOCUS, WNDCLASSW,
-    WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_POPUP, WS_VISIBLE,
+    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_COMMAND,
+    WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONUP, WM_PAINT,
+    WM_SETFOCUS, WNDCLASSW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_POPUP, WS_VISIBLE,
 };
 
 const START_CLASS: windows::core::PCWSTR = w!("RustShellStart");
@@ -104,6 +105,10 @@ struct AppState {
     jump_open: bool,
     jump_closing: bool,
     jump_anim_ms: u32,
+    start_motion_ms: u32,
+    start_closing: bool,
+    start_rest_x: i32,
+    start_rest_y: i32,
     start_scroll: i32,
     start_scroll_target: i32,
     scrollbar_visible: bool,
@@ -516,6 +521,9 @@ fn open_taskbar_search() {
 }
 
 fn open_start() -> windows::core::Result<()> {
+    if STATE.with(|state| state.borrow().start != 0) {
+        return Ok(());
+    }
     let theme = Theme::flyout();
     unsafe {
         let instance = crate::win::module_instance()?;
@@ -530,13 +538,26 @@ fn open_start() -> windows::core::Result<()> {
         let recommended = recent_recommended_count(&items, &visible, pinned);
         let height = start_popup_height(dpi, pinned, recommended, 0, false);
         let (popup_left, popup_top) = start_popup_origin(taskbar, dpi, width, height);
+        let animate = STATE.with(|state| {
+            state
+                .borrow()
+                .effects
+                .as_ref()
+                .map(|effects| effects.settings().allow_animation())
+                .unwrap_or(false)
+        });
+        let offset = if animate {
+            scale_px(START_MOTION_OFFSET_PX, dpi)
+        } else {
+            0
+        };
         let hwnd = CreateWindowExW(
             start_ex_style(),
             START_CLASS,
             w!("rust-shell start"),
             WS_POPUP | WS_CLIPCHILDREN,
             popup_left,
-            popup_top,
+            popup_top + offset,
             width,
             height,
             None,
@@ -558,6 +579,10 @@ fn open_start() -> windows::core::Result<()> {
             state.jump_open = false;
             state.jump_closing = false;
             state.jump_anim_ms = 150;
+            state.start_motion_ms = if animate { 0 } else { START_MOTION_MS };
+            state.start_closing = false;
+            state.start_rest_x = popup_left;
+            state.start_rest_y = popup_top;
             state.start_scroll = 0;
             state.start_scroll_target = 0;
             state.start_hover = None;
@@ -573,6 +598,12 @@ fn open_start() -> windows::core::Result<()> {
             }
         });
         create_search_edit(hwnd, dpi)?;
+        if animate {
+            eprintln!("start_motion path=slide opening=true duration_ms={START_MOTION_MS} offset_px={offset}");
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(hwnd), 5, 16, None);
+        } else {
+            eprintln!("start_motion path=instant opening=true");
+        }
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetFocus(Some(hwnd));
         STATE.with(|state| {
@@ -721,7 +752,7 @@ fn start_popup_origin(taskbar: HWND, dpi: u32, width: i32, height: i32) -> (i32,
     (left, top)
 }
 
-fn resize_start_popup(state: &AppState) {
+fn resize_start_popup(state: &mut AppState) {
     if state.start == 0 || state.taskbar == 0 {
         return;
     }
@@ -739,11 +770,15 @@ fn resize_start_popup(state: &AppState) {
     let height = start_popup_height(dpi, pinned, recommended, list, state.all_apps || searching);
     unsafe {
         let (popup_left, popup_top) = start_popup_origin(taskbar, dpi, width, height);
+        state.start_rest_x = popup_left;
+        state.start_rest_y = popup_top;
+        let offset = scale_px(START_MOTION_OFFSET_PX, dpi);
+        let dy = start_motion_offset(state.start_motion_ms, !state.start_closing, offset);
         let _ = SetWindowPos(
             hwnd,
             None,
             popup_left,
-            popup_top,
+            popup_top + dy,
             width,
             height,
             SET_WINDOW_POS_FLAGS(SWP_NOZORDER.0),
@@ -794,25 +829,110 @@ fn read_search_query() {
         state.start
     });
     if start != 0 {
-        STATE.with(|state| resize_start_popup(&state.borrow()));
+        STATE.with(|state| resize_start_popup(&mut state.borrow_mut()));
         invalidate(HWND(start as *mut _));
     }
 }
 
 fn close_start() {
-    let hwnd = STATE.with(|state| {
+    let action = STATE.with(|state| {
         let mut state = state.borrow_mut();
+        if state.start == 0 || state.start_closing {
+            return None;
+        }
         let hwnd = state.start;
-        state.start = 0;
-        state.start_edit = 0;
-        state.start_acrylic = false;
-        state.start_query.clear();
-        hwnd
+        let animate = state
+            .effects
+            .as_ref()
+            .map(|effects| effects.settings().allow_animation())
+            .unwrap_or(false);
+        if animate {
+            state.start_closing = true;
+            state.start_motion_ms = 0;
+            Some((hwnd, true))
+        } else {
+            state.start = 0;
+            state.start_edit = 0;
+            state.start_acrylic = false;
+            state.start_query.clear();
+            Some((hwnd, false))
+        }
     });
-    if hwnd != 0 {
+    let Some((hwnd, animate)) = action else {
+        return;
+    };
+    if animate {
+        eprintln!("start_motion path=slide opening=false duration_ms={START_MOTION_MS}");
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(
+                Some(HWND(hwnd as *mut _)),
+                5,
+                16,
+                None,
+            );
+        }
+    } else {
+        eprintln!("start_motion path=instant opening=false");
         unsafe {
             let _ = DestroyWindow(HWND(hwnd as *mut _));
         }
+    }
+}
+
+fn finish_close_start(hwnd: HWND) {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.start == hwnd.0 as isize {
+            state.start = 0;
+            state.start_edit = 0;
+            state.start_acrylic = false;
+            state.start_closing = false;
+            state.start_query.clear();
+        }
+    });
+    unsafe {
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
+fn start_motion_tick(hwnd: HWND) {
+    let done = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.start != hwnd.0 as isize {
+            return true;
+        }
+        state.start_motion_ms = state.start_motion_ms.saturating_add(16);
+        let dpi = dpi_for_window(hwnd);
+        let offset = scale_px(START_MOTION_OFFSET_PX, dpi);
+        let dy = start_motion_offset(state.start_motion_ms, !state.start_closing, offset);
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                state.start_rest_x,
+                state.start_rest_y + dy,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        if state.start_motion_ms >= START_MOTION_MS {
+            state.start_motion_ms = START_MOTION_MS;
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(hwnd), 5);
+            }
+            eprintln!(
+                "start_motion done opening={} y={}",
+                !state.start_closing,
+                state.start_rest_y + dy
+            );
+            state.start_closing
+        } else {
+            false
+        }
+    });
+    if done {
+        finish_close_start(hwnd);
     }
 }
 
@@ -984,6 +1104,8 @@ unsafe extern "system" fn start_proc(
                 hide_scrollbar(hwnd);
             } else if wparam.0 == 4 {
                 jump_anim_tick(hwnd);
+            } else if wparam.0 == 5 {
+                start_motion_tick(hwnd);
             } else {
                 start_scroll_tick(hwnd);
             }
@@ -1044,7 +1166,7 @@ fn start_click(x: i32, y: i32) {
                 state.start_focus = StartFocus::Item(0);
                 refresh_start_visible(&mut state);
             });
-            STATE.with(|state| resize_start_popup(&state.borrow()));
+            STATE.with(|state| resize_start_popup(&mut state.borrow_mut()));
             STATE.with(|state| {
                 let start = state.borrow().start;
                 if start != 0 {
@@ -1064,7 +1186,7 @@ fn start_click(x: i32, y: i32) {
                 state.start_focus = StartFocus::AllApps;
                 refresh_start_visible(&mut state);
             });
-            STATE.with(|state| resize_start_popup(&state.borrow()));
+            STATE.with(|state| resize_start_popup(&mut state.borrow_mut()));
             STATE.with(|state| {
                 let start = state.borrow().start;
                 if start != 0 {
@@ -1532,7 +1654,7 @@ fn start_click_target(target: HitTarget) {
                 state.start_focus = StartFocus::Item(0);
                 refresh_start_visible(&mut state);
             });
-            STATE.with(|state| resize_start_popup(&state.borrow()));
+            STATE.with(|state| resize_start_popup(&mut state.borrow_mut()));
             STATE.with(|state| {
                 let start = state.borrow().start;
                 if start != 0 {
@@ -1552,7 +1674,7 @@ fn start_click_target(target: HitTarget) {
                 state.start_focus = StartFocus::AllApps;
                 refresh_start_visible(&mut state);
             });
-            STATE.with(|state| resize_start_popup(&state.borrow()));
+            STATE.with(|state| resize_start_popup(&mut state.borrow_mut()));
             STATE.with(|state| {
                 let start = state.borrow().start;
                 if start != 0 {

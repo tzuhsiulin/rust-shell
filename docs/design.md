@@ -16,7 +16,7 @@ guard 用子程序結束狀態與 `Local\rust-shell-single` mutex 判斷存活�
 
 圓角依 Windows 11 規範：頂層視窗 8px，按鈕與列 4px。DWM 負責頂層圓角。搜尋與電源圖示用向量路徑畫，不依賴 Segoe Fluent Icons 字型。開始功能表高度跟內容走，上限 640。所有應用程式是獨立的 A-Z 捲動頁。工作列把開始、搜尋、工作檢視與圖示按鈕排成置中群組，不顯示視窗標題。開始標記是四格窗格，光學尺寸 20px。工作列與系統匣向量圖示共用 Fluent 2 regular 線寬，96 DPI 為 1.5px，依 DPI 縮放並反鋸齒。系統匣 Wi-Fi 是三道分開的弧加圓點，弧間在 100% 至少 1px。音量是喇叭加三道波。電池是外框、電量與電極。執行中的視窗在圖示下畫指示條，作用中較寬。時鐘在顯示桌面窄條左側，距該窄條 12px，並用本機時區與 `yyyy/MM/dd`。工作檢視送出 Win+Tab，顯示桌面送出 Win+D，不攔截這兩個快捷鍵。
 
-繪圖效果走 `Windows.UI.Composition`，不走 DirectComposition。效果可關，並有 reduced-motion。完整的模糊、dock 放大、hover glow 仍是 stub，但呼叫點已在 `EffectsLayer` 後面。
+繪圖效果走 `Windows.UI.Composition`，不走 DirectComposition。效果可關，並有 reduced-motion。開始功能表開關用 150ms 上滑與下滑；reduced-motion 時瞬間出現與消失。完整的模糊、dock 放大、hover glow 仍是 stub，但呼叫點已在 `EffectsLayer` 後面。
 
 不要使用 Apple 商標、圖示或 SF 字型。
 
