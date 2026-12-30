@@ -4,7 +4,7 @@
 param(
     [string]$VmName = 'RustShellTest',
     [string]$BuildDir = '',
-    [int]$Runs = 5,
+    [int]$Runs = 10,
     [int]$IdleSeconds = 60
 )
 
