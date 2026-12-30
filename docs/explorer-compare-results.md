@@ -4,27 +4,44 @@
 
 兩邊量同一組指標。沒跑到的格子寫「未量測」。不填估計值。
 
-這份表在雲端 Linux 環境寫下。該環境沒有 Windows、沒有 explorer，也沒有 `RustShellTest`。Windows CI 或 VM 跑完之前，全部維持未量測。
+## Windows CI 實測
+
+來源：[CI run 52696835087](https://github.com/tzuhsiulin/rust-shell/actions/runs/52696835087)，commit `365b4f27e1052074987b8efba721940a5bd05751`，`windows-latest`。
+
+參數：`-Runs 3 -IdleSeconds 60 -DropWarmup`。中位數取丟掉第一次之後的樣本。rust-shell 以 `--dev` 啟動，當時 explorer 仍是工作階段的 shell。這不是取代 shell 之後的量測。VM `RustShellTest` 尚未跑。
 
 | 指標 | explorer | rust-shell |
 | --- | --- | --- |
-| 冷啟動到可用工作列 | 未量測 | 未量測 |
-| 閒置工作集 | 未量測 | 未量測 |
-| 閒置私人位元組 | 未量測 | 未量測 |
-| 閒置 CPU（60 秒） | 未量測 | 未量測 |
+| 冷啟動到可用工作列 | 17 ms | 35 ms |
+| 閒置工作集 | 249536512 bytes | 23080960 bytes |
+| 閒置私人位元組 | 92041216 bytes | 4722688 bytes |
+| 閒置 CPU（60 秒） | 3343 ms | 78 ms |
 | 閒置喚醒次數（60 秒） | 未量測 | 未量測 |
-| 開始功能表開啟延遲 | 未量測 | 未量測 |
-| 建立視窗後工作列反應 | 未量測 | 未量測 |
-| 檔案視窗開啟 | 未量測 | 未量測 |
-| 資料夾列舉 | 未量測 | 未量測 |
+| 開始功能表開啟延遲 | 78.5 ms | 未量測 |
+| 建立視窗後工作列反應 | 43 ms | 18.5 ms |
+| 檔案視窗開啟 | 8.5 ms | 7 ms |
+| 資料夾列舉 | 15 ms | 未量測 |
+
+原始樣本：
+
+- explorer 冷啟動：134、22、12 ms
+- rust-shell 冷啟動：47、38、32 ms
+- explorer 開始功能表：165、76、81 ms
+- rust-shell 開始功能表：三次都沒等到 `RustShellStart`
+- explorer 建立視窗：104、52、34 ms
+- rust-shell 建立視窗：15、20、17 ms
+- explorer 檔案視窗：8、7、10 ms
+- rust-shell 檔案視窗：7、6、8 ms
+- explorer 資料夾列舉：14、8、22 ms
 
 說明：
 
-- 冷啟動對 explorer 是重開 `explorer.exe` 後等到 `Shell_TrayWnd`。對 rust-shell 是 `--dev` 啟動後等到 `RustShellTaskbar`。
-- 閒置取樣預設 60 秒。腳本記錄這段期間的 CPU 毫秒。喚醒次數目前沒有可靠的同一量法，所以維持未量測。
-- 檔案視窗對 rust-shell 目前仍是原生 `explorer.exe` 資料夾視窗。
+- 冷啟動對 explorer 是重開 `explorer.exe` 後等到 `Shell_TrayWnd`。對 rust-shell 是 `--dev` 啟動後等到 `RustShellTaskbar`。這次 CI 上 rust-shell 冷啟動中位數沒有低於 explorer。
+- 閒置取樣 60 秒。腳本記錄這段期間的 CPU 毫秒。喚醒次數目前沒有可靠的同一量法，所以維持未量測。
+- 閒置記憶體是各自行程的數字。`--dev` 下 explorer 仍在跑，不能把 rust-shell 行程較小直接當成已取代 shell 之後的結果。
+- 檔案視窗對 rust-shell 目前仍是原生 `explorer.exe` 資料夾視窗。這一列的 rust-shell 數字不是自建檔案視窗。
 - rust-shell 還沒有自己的資料夾列舉器，這一列對 rust-shell 維持未量測。
-- 功能要贏過 explorer 的同一指標才算完成。見 [`docs/explorer-parity.md`](explorer-parity.md)。
+- 功能要贏過 explorer 的同一指標才算完成。見 [`docs/explorer-parity.md`](explorer-parity.md)。這次 CI 數字還不能把任何對照列改成 done。
 
 在 Windows 上重跑：
 
