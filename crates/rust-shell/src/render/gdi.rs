@@ -1121,80 +1121,56 @@ fn draw_system_tray_glyph(hdc: HDC, rect: RECT, glyph: TrayGlyph, color: u32, dp
 }
 
 fn draw_network_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
-    let stroke = crate::render::stroke::stroke_px(dpi);
-    let cx = ((rect.left + rect.right) / 2) as f32;
-    let cy = (rect.bottom - scale_px(3, dpi)) as f32;
-    let radii = [
-        scale_px(3, dpi) as f32,
-        scale_px(5, dpi) as f32,
-        scale_px(7, dpi) as f32,
-    ];
-    for radius in radii {
+    let glyph = rust_shell_core::wifi_glyph(
+        rect.left as f32,
+        rect.top as f32,
+        rect.right as f32,
+        rect.bottom as f32,
+        dpi,
+    );
+    for radius in glyph.radii {
         crate::render::stroke::arc(
             hdc,
-            (cx, cy),
+            (glyph.cx, glyph.cy),
             radius,
-            (std::f32::consts::PI, std::f32::consts::TAU),
-            stroke,
+            glyph.sweep,
+            glyph.stroke,
             color,
         );
     }
-    crate::render::stroke::ellipse(hdc, cx, cy, stroke, stroke, color);
+    crate::render::stroke::fill_circle(hdc, glyph.cx, glyph.cy, glyph.dot, color);
 }
 
 fn draw_volume_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
-    let stroke = crate::render::stroke::stroke_px(dpi);
-    let cx = ((rect.left + rect.right) / 2 - scale_px(1, dpi)) as f32;
-    let cy = ((rect.top + rect.bottom) / 2) as f32;
-    let speaker = [
-        (cx - scale_px(5, dpi) as f32, cy - scale_px(2, dpi) as f32),
-        (cx - scale_px(2, dpi) as f32, cy - scale_px(2, dpi) as f32),
-        (cx + scale_px(1, dpi) as f32, cy - scale_px(5, dpi) as f32),
-        (cx + scale_px(1, dpi) as f32, cy + scale_px(5, dpi) as f32),
-        (cx - scale_px(2, dpi) as f32, cy + scale_px(2, dpi) as f32),
-        (cx - scale_px(5, dpi) as f32, cy + scale_px(2, dpi) as f32),
-        (cx - scale_px(5, dpi) as f32, cy - scale_px(2, dpi) as f32),
-    ];
-    crate::render::stroke::polyline(hdc, &speaker, stroke, color);
-    crate::render::stroke::arc(
-        hdc,
-        (cx + scale_px(2, dpi) as f32, cy),
-        scale_px(4, dpi) as f32,
-        (-0.7, 0.7),
-        stroke,
-        color,
+    let glyph = rust_shell_core::volume_glyph(
+        rect.left as f32,
+        rect.top as f32,
+        rect.right as f32,
+        rect.bottom as f32,
+        dpi,
+        rust_shell_core::volume_wave_count(100, false),
     );
+    crate::render::stroke::polyline(hdc, &glyph.speaker, glyph.stroke, color);
+    for radius in glyph.radii.iter().take(glyph.waves) {
+        crate::render::stroke::arc(hdc, glyph.origin, *radius, glyph.sweep, glyph.stroke, color);
+    }
 }
 
 fn draw_battery_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {
-    let stroke = crate::render::stroke::stroke_px(dpi);
-    let body = RECT {
-        left: rect.left + scale_px(1, dpi),
-        top: rect.top + scale_px(4, dpi),
-        right: rect.right - scale_px(3, dpi),
-        bottom: rect.bottom - scale_px(4, dpi),
-    };
-    crate::render::stroke::round_rect(hdc, body, scale_px(2, dpi) as f32, stroke, color);
-    let fill = RECT {
-        left: body.left + scale_px(2, dpi),
-        top: body.top + scale_px(2, dpi),
-        right: body.left
-            + scale_px(2, dpi)
-            + ((body.right - body.left - scale_px(4, dpi)) * 7 / 10),
-        bottom: body.bottom - scale_px(2, dpi),
-    };
-    crate::render::stroke::fill_round_rect(hdc, fill, 1.0, color);
-    crate::render::stroke::fill_round_rect(
-        hdc,
-        RECT {
-            left: body.right,
-            top: body.top + scale_px(3, dpi),
-            right: body.right + scale_px(2, dpi),
-            bottom: body.bottom - scale_px(3, dpi),
-        },
-        1.0,
-        color,
+    let glyph = rust_shell_core::battery_glyph(
+        rect.left as f32,
+        rect.top as f32,
+        rect.right as f32,
+        rect.bottom as f32,
+        dpi,
+        crate::tray_status::battery_level(),
     );
+    crate::render::stroke::round_rect_f(hdc, glyph.body, glyph.radius, glyph.stroke, color);
+    let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+    if glyph.fill.2 > glyph.fill.0 + 0.5 {
+        crate::render::stroke::fill_round_rect_f(hdc, glyph.fill, 0.45 * scale, color);
+    }
+    crate::render::stroke::fill_round_rect_f(hdc, glyph.nub, 0.4 * scale, color);
 }
 
 fn draw_power_glyph(hdc: HDC, rect: RECT, color: u32, dpi: u32) {

@@ -18,6 +18,7 @@ pub mod scene;
 pub mod shell_events;
 pub mod start_menu;
 pub mod tokens;
+pub mod tray_glyphs;
 pub mod tray_notify;
 pub mod window_filter;
 
@@ -55,6 +56,10 @@ pub use tokens::{
     START_PINNED_COUNT, START_RECOMMENDED_COUNT, START_TILE_HEIGHT, START_TILE_ICON, START_WIDTH,
     TASKBAR_GLYPH_STROKE, TASKBAR_ICON, TASKBAR_SHOW_DESKTOP, TASKBAR_START_MARK, TYPE_BODY,
     TYPE_CAPTION, TYPE_JUMP, TYPE_SUBTITLE,
+};
+pub use tray_glyphs::{
+    battery_fill_ratio, battery_glyph, volume_glyph, volume_wave_count, wifi_glyph, BatteryGlyph,
+    VolumeGlyph, WifiGlyph,
 };
 pub use tray_notify::{
     parse_tray_copydata, TrayNotify, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,

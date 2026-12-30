@@ -40,21 +40,56 @@ pub fn ellipse(hdc: HDC, cx: f32, cy: f32, radius: f32, width: f32, color: u32) 
 pub fn arc(hdc: HDC, center: (f32, f32), radius: f32, sweep: (f32, f32), width: f32, color: u32) {
     let (cx, cy) = center;
     let (start, end) = sweep;
-    let delta = end - start;
-    let steps = ((delta.abs() * radius).ceil() as i32).clamp(8, 48);
-    let mut points = Vec::with_capacity(steps as usize + 1);
-    for index in 0..=steps {
-        let t = start + delta * index as f32 / steps as f32;
-        points.push((cx + radius * t.cos(), cy + radius * t.sin()));
-    }
-    polyline(hdc, &points, width, color);
+    paint(
+        hdc,
+        bounds(cx - radius, cy - radius, cx + radius, cy + radius, width),
+        color,
+        |x, y| {
+            let dx = x - cx;
+            let dy = y - cy;
+            let dist = (dx.hypot(dy) - radius).abs();
+            if in_sweep(dy.atan2(dx), start, end) {
+                cover(dist, width)
+            } else {
+                let start_pt = (cx + radius * start.cos(), cy + radius * start.sin());
+                let end_pt = (cx + radius * end.cos(), cy + radius * end.sin());
+                cover(
+                    (x - start_pt.0)
+                        .hypot(y - start_pt.1)
+                        .min((x - end_pt.0).hypot(y - end_pt.1)),
+                    width,
+                )
+            }
+        },
+    );
+}
+
+pub fn fill_circle(hdc: HDC, cx: f32, cy: f32, radius: f32, color: u32) {
+    paint(
+        hdc,
+        bounds(cx - radius, cy - radius, cx + radius, cy + radius, 1.0),
+        color,
+        |x, y| (0.5 - ((x - cx).hypot(y - cy) - radius)).clamp(0.0, 1.0),
+    );
 }
 
 pub fn round_rect(hdc: HDC, rect: RECT, radius: f32, width: f32, color: u32) {
-    let left = rect.left as f32 + 0.5;
-    let top = rect.top as f32 + 0.5;
-    let right = rect.right as f32 - 0.5;
-    let bottom = rect.bottom as f32 - 0.5;
+    round_rect_f(
+        hdc,
+        (
+            rect.left as f32 + 0.5,
+            rect.top as f32 + 0.5,
+            rect.right as f32 - 0.5,
+            rect.bottom as f32 - 0.5,
+        ),
+        radius,
+        width,
+        color,
+    );
+}
+
+pub fn round_rect_f(hdc: HDC, rect: (f32, f32, f32, f32), radius: f32, width: f32, color: u32) {
+    let (left, top, right, bottom) = rect;
     let radius = radius
         .max(0.0)
         .min((right - left).abs() / 2.0)
@@ -72,11 +107,8 @@ pub fn round_rect(hdc: HDC, rect: RECT, radius: f32, width: f32, color: u32) {
     );
 }
 
-pub fn fill_round_rect(hdc: HDC, rect: RECT, radius: f32, color: u32) {
-    let left = rect.left as f32;
-    let top = rect.top as f32;
-    let right = rect.right as f32;
-    let bottom = rect.bottom as f32;
+pub fn fill_round_rect_f(hdc: HDC, rect: (f32, f32, f32, f32), radius: f32, color: u32) {
+    let (left, top, right, bottom) = rect;
     let radius = radius
         .max(0.0)
         .min((right - left).abs() / 2.0)
@@ -200,6 +232,25 @@ fn bounds_of_points(points: &[(f32, f32)], width: f32) -> RECT {
         bottom = bottom.max(y);
     }
     bounds(left, top, right, bottom, width)
+}
+
+fn in_sweep(angle: f32, start: f32, end: f32) -> bool {
+    let tau = std::f32::consts::TAU;
+    let mut rel_a = angle - start;
+    let mut rel_e = end - start;
+    while rel_a < 0.0 {
+        rel_a += tau;
+    }
+    while rel_e < 0.0 {
+        rel_e += tau;
+    }
+    while rel_a >= tau {
+        rel_a -= tau;
+    }
+    while rel_e >= tau {
+        rel_e -= tau;
+    }
+    rel_a <= rel_e + 0.0001
 }
 
 fn dist_to_segment(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {

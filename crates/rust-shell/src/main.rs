@@ -45,6 +45,8 @@ mod theme;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]
+mod tray_status;
+#[cfg(windows)]
 mod win;
 #[cfg(windows)]
 mod window_list;

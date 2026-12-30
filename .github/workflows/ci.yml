@@ -61,6 +61,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "before taskbar capture failed: $LASTEXITCODE" }
           powershell -File scripts/ci-windows-taskbar-shots.ps1 -Exe ".\target\release\rust-shell.exe" -ProofDir $shots -Prefix after
           if ($LASTEXITCODE -ne 0) { throw "after taskbar capture failed: $LASTEXITCODE" }
+          powershell -File scripts/ci-windows-tray-crops.ps1 -ProofDir $shots
+          if ($LASTEXITCODE -ne 0) { throw "tray crop capture failed: $LASTEXITCODE" }
       - name: Upload taskbar and desktop screenshots
         if: always()
         uses: actions/upload-artifact@v4
