@@ -20,6 +20,7 @@ if ([string]::IsNullOrWhiteSpace($Exe)) {
 New-Item -ItemType Directory -Force -Path $ProofDir | Out-Null
 . (Join-Path $PSScriptRoot 'ci-windows-backdrop-proof.ps1')
 Set-BackdropProofScene
+Enable-ClientAreaAnimation
 
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
@@ -114,10 +115,27 @@ function Capture-Start([string]$Theme, [int]$Dpi, [string]$Scale, [string]$Path)
         }
         if ($start -eq [IntPtr]::Zero) { throw "no Start window for $Theme" }
         $motion = New-Object 'StartShotNative+RECT'
+        $tops = New-Object System.Collections.Generic.List[int]
         foreach ($sample in @(0, 40, 80, 160, 240)) {
             Start-Sleep -Milliseconds $(if ($sample -eq 0) { 0 } else { 40 })
             if ([StartShotNative]::GetWindowRect($start, [ref]$motion)) {
+                $tops.Add($motion.Top)
                 Write-Host ("start_motion_sample theme={0} scale={1} t_ms={2} top={3}" -f $Theme, $Scale, $sample, $motion.Top)
+                if ($sample -eq 0) {
+                    $midPath = $Path -replace '\.png$', '-mid-desktop.png'
+                    if (-not (Save-PaddedStartPng $start $midPath)) { throw "mid capture failed for $Theme" }
+                    Write-Host "screenshot=$midPath"
+                }
+            }
+        }
+        if ($Prefix -eq 'after') {
+            $log = ''
+            if (Test-Path -LiteralPath $stderrPath) { $log = Get-Content -LiteralPath $stderrPath -Raw }
+            if ($log -notmatch 'start_motion path=slide opening=true') {
+                throw "Start slide did not run for $Theme $Scale"
+            }
+            if ($tops.Count -lt 2 -or $tops[0] -le $tops[$tops.Count - 1]) {
+                throw "Start slide did not move up for $Theme $Scale tops=$($tops -join ',')"
             }
         }
         Start-Sleep -Seconds 3

@@ -10,6 +10,8 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ci-windows-backdrop-proof.ps1')
+Enable-ClientAreaAnimation
 
 if ([string]::IsNullOrWhiteSpace($Exe)) {
     $Exe = Join-Path $PSScriptRoot '..\target\release\rust-shell.exe'
@@ -210,6 +212,15 @@ try {
     Write-Host ("label={0} path=click_outside closed={1} alive={2}" -f $Label, $outsideClosed, (-not $proc.HasExited))
     if ($proc.HasExited) { throw "shell exited during click-outside probe for $Label" }
     if (-not $outsideClosed) { throw "click outside did not close Start for $Label" }
+
+    $motionLog = ''
+    if (Test-Path -LiteralPath $stderrPath) { $motionLog = Get-Content -LiteralPath $stderrPath -Raw }
+    if ($motionLog -notmatch 'start_motion path=slide opening=true') {
+        throw "Start open slide did not run for $Label"
+    }
+    if ($motionLog -notmatch 'start_motion path=slide opening=false') {
+        throw "Start close slide did not run for $Label"
+    }
 }
 finally {
     if ($proc -and -not $proc.HasExited) {

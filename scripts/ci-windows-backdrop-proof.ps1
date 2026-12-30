@@ -43,6 +43,30 @@ public static class BackdropProofNative {
     Write-Host "wallpaper_set=$set path=$wallpaper"
 }
 
+function Enable-ClientAreaAnimation {
+    if (-not ('ClientAreaAnimationNative' -as [type])) {
+        Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class ClientAreaAnimationNative {
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, ref int pvParam, uint fWinIni);
+}
+"@
+    }
+    $enabled = 0
+    $got = [ClientAreaAnimationNative]::SystemParametersInfo(0x1042, 0, [ref]$enabled, 0)
+    Write-Host ("client_area_animation_before ok={0} enabled={1}" -f $got, $enabled)
+    $enable = 1
+    $set = [ClientAreaAnimationNative]::SystemParametersInfo(0x1043, 0, [ref]$enable, 3)
+    $enabled = 0
+    $got = [ClientAreaAnimationNative]::SystemParametersInfo(0x1042, 0, [ref]$enabled, 0)
+    Write-Host ("client_area_animation_after set={0} ok={1} enabled={2}" -f $set, $got, $enabled)
+    if (-not $got -or $enabled -eq 0) {
+        throw 'SPI_SETCLIENTAREAANIMATION did not enable client area animation'
+    }
+}
+
 function Write-ShellBackdropLog([string]$StdoutPath, [string]$StderrPath) {
     foreach ($path in @($StdoutPath, $StderrPath)) {
         if (Test-Path -LiteralPath $path) {
