@@ -2,7 +2,7 @@
 name = "rust-shell"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license = "GPL-3.0-only"
 publish.workspace = true
 rust-version.workspace = true
 description = "Windows shell replacement: desktop, taskbar, and Start popup"

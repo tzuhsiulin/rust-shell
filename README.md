@@ -41,4 +41,4 @@ cargo test --workspace --locked
 
 ## 授權
 
-本專案以 MIT 授權釋出，全文見 [LICENSE](LICENSE)。
+Copyright (C) 2026 Chris Lin. Licensed under the GNU General Public License v3.0 only.
