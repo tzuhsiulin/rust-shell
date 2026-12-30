@@ -8,9 +8,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-if ($env:COMPUTERNAME -eq 'HOST-PC') {
-    Write-Host "This installer copies files only. It will not replace the shell on HOST-PC."
-}
+Write-Host "This installer copies files only. It will not replace the Windows shell."
 
 if ([string]::IsNullOrWhiteSpace($BuildDir)) {
     $BuildDir = Join-Path $PSScriptRoot '..\target\release'
@@ -30,6 +28,4 @@ Copy-Item -LiteralPath $shell -Destination (Join-Path $dest 'rust-shell.exe') -F
 Copy-Item -LiteralPath $guard -Destination (Join-Path $dest 'rust-shell-guard.exe') -Force
 Write-Host "Installed binaries to $dest"
 Write-Host "Do not set Winlogon Shell on the physical PC. Use scripts/vm inside RustShellTest."
-if ($env:COMPUTERNAME -eq 'HOST-PC') {
-    Write-Host "HOST-PC stays on Explorer. This script only copied files."
-}
+Write-Host "The physical PC stays on Explorer. This script only copied files."

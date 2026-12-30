@@ -1,0 +1,6 @@
+# Copy this file to local.protected-hosts.txt. That local file is gitignored.
+# Put one physical-machine computer name per line. Blank lines and # comments are ignored.
+# You can also set env var RUSTSHELL_PROTECTED_HOSTS to a comma-separated list.
+# Do not commit real host names, user names, emails, or paths.
+#
+# PHYSICAL-PC

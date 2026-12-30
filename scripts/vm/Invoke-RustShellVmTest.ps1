@@ -42,9 +42,12 @@ try {
     do {
         try {
             $guest = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
-                param($PhysicalPc)
-                if ($env:COMPUTERNAME -eq $PhysicalPc) {
-                    throw "Guest reported physical PC name $PhysicalPc"
+                param($ExpectedGuestName)
+                if ([string]::IsNullOrWhiteSpace($env:COMPUTERNAME)) {
+                    throw "Guest computer name is unverified."
+                }
+                if ($env:COMPUTERNAME -ne $ExpectedGuestName) {
+                    throw "Guest computer name must be $ExpectedGuestName, got $($env:COMPUTERNAME)"
                 }
                 $shell = Get-Process -Name 'rust-shell' -ErrorAction SilentlyContinue
                 $guard = Get-Process -Name 'rust-shell-guard' -ErrorAction SilentlyContinue
@@ -70,8 +73,12 @@ try {
                     CrashEvents    = @($events | ForEach-Object { "$($_.Id) $($_.TimeCreated) $($_.ProviderName)" })
                     SearchService  = (Get-Service -Name WSearch -ErrorAction SilentlyContinue).Status
                 }
-            } -ArgumentList $script:PhysicalPcName
+            } -ArgumentList $script:RustShellTestVmName
         } catch {
+            $message = [string]$_.Exception.Message
+            if ($message -match 'Guest computer name|unverified|protected physical PC|Refusing to') {
+                throw
+            }
             $guest = $null
             Start-Sleep -Seconds 5
         }
@@ -81,7 +88,7 @@ try {
         throw "PowerShell Direct did not become ready."
     }
 
-    Assert-GuestIsNotPhysicalPc -GuestComputerName $guest.ComputerName
+    Assert-GuestSafeToReplaceShell -GuestComputerName $guest.ComputerName
     Write-Report "guest=$($guest.ComputerName)"
     Write-Report "rust-shell=$($guest.RustShell)"
     Write-Report "rust-shell-guard=$($guest.Guard)"

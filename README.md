@@ -2,7 +2,7 @@
 
 用 Rust 與官方 `windows` crate 做的 Windows shell 替代方案。目標是取代登入後的 `explorer.exe`，提供桌面、工作列與開始功能表。
 
-實際把某個帳戶的 shell 換掉，只能在 Hyper-V VM `RustShellTest` 裡做。不要在實體機 `HOST-PC` 上更換 shell。
+實際把某個帳戶的 shell 換掉，只能在 Hyper-V VM `RustShellTest` 裡做。不要在實體機上更換 shell。
 
 ## 這個版本有什麼
 

@@ -15,6 +15,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - name: Check VM protected-host guard
+        shell: pwsh
+        run: powershell -File scripts/vm/Test-RustShellProtectedHostGuard.ps1
       - name: Build
         run: cargo build --workspace --locked
       - name: Clippy

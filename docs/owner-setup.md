@@ -1,6 +1,6 @@
 # 擁有者準備事項
 
-這些步驟要在實體機 `HOST-PC` 上由你完成。雲端代理不能操作那台電腦，也不能更換它的 shell。
+這些步驟要在實體機上由你完成。雲端代理不能操作那台電腦，也不能更換它的 shell。實體機名稱不要寫進 git。
 
 ## 1. 重新登入
 
@@ -23,11 +23,13 @@ VM 名稱必須是 `RustShellTest`。
 
 ## 4. 保存認證檔
 
-把 `shelltest` 的認證存成 DPAPI `Export-Clixml` 檔：
+把 `shelltest` 的認證存成 DPAPI `Export-Clixml` 檔。腳本用 `$env:USERPROFILE` 與 `Join-Path` 組成路徑：
 
-`%USERPROFILE%\HyperV\RustShellTest\shelltest.cred.xml`
+`Join-Path $env:USERPROFILE 'HyperV\RustShellTest\shelltest.cred.xml'`
 
 腳本用 `Import-Clixml` 讀取。不要把密碼寫進 repo，也不要印出密碼。若檔案不存在，腳本會改用 `Get-Credential`。
+
+把實體機電腦名稱寫進未追蹤檔 `scripts/vm/local.protected-hosts.txt`，或設環境變數 `RUSTSHELL_PROTECTED_HOSTS`。範本是 `scripts/vm/local.protected-hosts.txt.example`。不要把真實電腦名稱提交進 git。
 
 ## 5. 建立檢查點
 
@@ -41,7 +43,7 @@ VM 名稱必須是 `RustShellTest`。
 
 這些項目需要你的電腦、VM、認證或付費資源。雲端不會做。
 
-1. 不要在實體機 `HOST-PC` 更換 shell。
+1. 不要在實體機更換 shell。
 2. 重新登入，讓 Hyper-V Administrators 生效。
 3. 在 VM `RustShellTest` 跑 `scripts/vm/Invoke-RustShellVmTest.ps1`，留下截圖。
 4. 在 VM 用注音與微軟拼音輸入，確認候選字視窗。

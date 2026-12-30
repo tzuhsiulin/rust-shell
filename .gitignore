@@ -1,4 +1,5 @@
 target/
 *.pdb
 test-results/
+scripts/vm/local.protected-hosts.txt
 
